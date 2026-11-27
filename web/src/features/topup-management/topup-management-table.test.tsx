@@ -284,6 +284,54 @@ describe("top-up management presentation", () => {
     client.clear();
   });
 
+  it("approves or rejects a claimed USDT order held for review", async () => {
+    const claim = record(6, {
+      status: "pending",
+      payment_provider: "binance",
+      binance: { status: "review", amount_usdt: "50.000000", network: "BEP20", matched_deposit_id: 7, verification_reason: "on-chain transaction requires administrator approval" },
+    } as Partial<TopupRecord>);
+    mocks.getAll.mockImplementation(serve([claim], zeroSummary));
+    mocks.get.mockResolvedValue({ data: { success: false } });
+    mocks.post.mockResolvedValue({ data: { success: true } });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.spyOn(window, "prompt").mockReturnValue("wrong customer");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><TopupManagementTable /></QueryClientProvider>);
+    await screen.findByText("customer-6");
+    expect(screen.getByText("on-chain transaction requires administrator approval")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reconcile" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/user/binance/orders/ORDER-6/approve"));
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith("/api/user/binance/orders/ORDER-6/reject", { reason: "wrong customer" }),
+    );
+    client.clear();
+  });
+
+  it("lists unclaimed USDT deposits and assigns one to a user", async () => {
+    mocks.getAll.mockImplementation(serve([], zeroSummary));
+    mocks.get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/api/user/binance/deposits"
+          ? { data: { success: true, data: [{ id: 42, network: "BEP20", amount_usdt: "20.040000", tx_id: "Off-chain transfer 412345678", insert_time: "2026-11-26T16:35:41Z" }] } }
+          : { data: { success: false } },
+      ),
+    );
+    mocks.post.mockResolvedValue({ data: { success: true } });
+    vi.spyOn(window, "prompt").mockReturnValueOnce("60").mockReturnValueOnce("customer forgot the ID");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><TopupManagementTable /></QueryClientProvider>);
+    const panel = await screen.findByTestId("unclaimed-deposits");
+    expect(within(panel).getByText("20.04 USDT")).toBeTruthy();
+    expect(within(panel).getByText("Off-chain transfer 412345678")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Assign to user" }));
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith("/api/user/binance/deposits/42/assign", { user_id: 60, reason: "customer forgot the ID" }),
+    );
+    client.clear();
+  });
+
   it("sends the order-ID keyword to the server and returns to the first page", async () => {
     const items = Array.from({ length: 25 }, (_, i) => record(i + 1));
     mocks.getAll.mockImplementation(serve(items, zeroSummary));

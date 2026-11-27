@@ -12,12 +12,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/TranNgocPhuongHieu/LLM-gateway/model"
 	"github.com/shopspring/decimal"
 )
 
@@ -590,3 +592,65 @@ func ValidateBinanceNetworkAddress(networkConfig BinanceNetworkConfig, address B
 	}
 	return nil
 }
+
+var (
+	binanceOffChainTxIDPattern = regexp.MustCompile(`(?i)^(?:(?:off-chain|internal) transfer\s+)?([0-9]{6,30})$`)
+	binanceEVMTxHashPattern    = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])(0x[0-9a-f]{64})(?:$|[^0-9a-z])`)
+	binanceTronTxHashPattern   = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])([0-9a-f]{64})(?:$|[^0-9a-z])`)
+)
+
+// NormalizeBinanceTxID turns what a customer pastes (a Binance internal
+// transfer id, an on-chain hash, or a BscScan/Tronscan link) into the TxID
+// form Binance reports in deposit history. onChain is false only for internal
+// transfers, whose ids are visible to the sender and the receiver alone.
+func NormalizeBinanceTxID(raw string) (txID string, onChain bool, err error) {
+	value := strings.TrimSpace(raw)
+	if value == "" || len(value) > 512 {
+		return "", false, errors.New("invalid transaction id")
+	}
+	if m := binanceOffChainTxIDPattern.FindStringSubmatch(value); m != nil {
+		return "Off-chain transfer " + m[1], false, nil
+	}
+	if m := binanceEVMTxHashPattern.FindStringSubmatch(value); m != nil {
+		return strings.ToLower(m[1]), true, nil
+	}
+	if m := binanceTronTxHashPattern.FindStringSubmatch(value); m != nil {
+		return strings.ToLower(m[1]), true, nil
+	}
+	return "", false, errors.New("invalid transaction id")
+}
+
+// BinanceClaimQuote prices a received amount with no fee: credits come from
+// the amount itself at the configured rate plus its bonus tier.
+func BinanceClaimQuote(cfg model.BinanceConfig, amountUSDT, quotaPerUnit, vndPerUSD string) (Quote, error) {
+	base, err := decimal.NewFromString(amountUSDT)
+	if err != nil || !base.IsPositive() {
+		return Quote{}, errors.New("invalid USDT amount")
+	}
+	bonus, err := cfg.BonusFor(base)
+	if err != nil {
+		return Quote{}, err
+	}
+	return BuildBinanceQuote(QuoteInput{BaseUSDT: base.String(), FeePercent: "0", USDTToVND: cfg.USDTToVND, QuotaPerUnit: quotaPerUnit, VNDPerUSD: vndPerUSD, BonusPercent: bonus.String(), MinUSDT: "0"})
+}
+
+// BinanceAmountOutsideLimits reports why a received amount needs review, or
+// "" when it is within the configured minimum and maximum.
+func BinanceAmountOutsideLimits(cfg model.BinanceConfig, amountUSDT string) string {
+	amount, err := decimal.NewFromString(amountUSDT)
+	if err != nil {
+		return "invalid amount"
+	}
+	if min, err := decimal.NewFromString(cfg.MinUSDT); err == nil && amount.LessThan(min) {
+		return "amount below minimum"
+	}
+	if cfg.MaxUSDT != "" {
+		if max, err := decimal.NewFromString(cfg.MaxUSDT); err == nil && amount.GreaterThan(max) {
+			return "amount above maximum"
+		}
+	}
+	return ""
+}
+
+// BinanceTravelRuleCleared exposes the travel-rule check used by the poller.
+func BinanceTravelRuleCleared(status string) bool { return binanceTravelRuleCleared(status) }

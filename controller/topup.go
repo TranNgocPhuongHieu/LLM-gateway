@@ -56,12 +56,22 @@ func GetTopUpInfo(c *gin.Context) {
 		}
 	}
 
+	binanceEnabled := binanceCheckoutAvailable(binanceConfig, c.GetInt("id")) && complianceConfirmed
+	// Deposit addresses are shown only to users who may top up with USDT.
+	binanceAddresses := map[string]string{}
+	if binanceEnabled {
+		for network, on := range binanceConfig.Networks {
+			if on && binanceConfig.Addresses[network] != "" {
+				binanceAddresses[network] = binanceConfig.Addresses[network]
+			}
+		}
+	}
 	data := gin.H{
 		"enable_sepay_topup":               sepayConfig.Enabled && sepayConfig.Environment == "production" && complianceConfirmed,
-		"enable_binance_topup":             binanceConfig.Enabled && binanceConfig.CheckoutEnabled && complianceConfirmed,
+		"enable_binance_topup":             binanceEnabled,
+		"binance_addresses":                binanceAddresses,
 		"binance_min_usdt":                 binanceConfig.MinUSDT,
 		"binance_max_usdt":                 binanceConfig.MaxUSDT,
-		"binance_fee_percent":              binanceConfig.FeePercent,
 		"binance_usdt_to_vnd":              binanceConfig.USDTToVND,
 		"binance_bonus_tiers":              binanceConfig.BonusTiers,
 		"binance_networks":                 binanceConfig.Networks,

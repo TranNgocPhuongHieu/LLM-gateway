@@ -23,6 +23,14 @@ import { useDebounce } from "@/hooks/use-debounce";
 import type { TopupRecord } from "@/features/wallet/types";
 import { api } from "@/lib/api";
 
+type UnclaimedDeposit = {
+  id: number;
+  network: string;
+  amount_usdt: string;
+  tx_id: string;
+  insert_time: string;
+};
+
 const short = (v: string) => (v.length > 12 ? `${v.slice(0, 7)}…${v.slice(-4)}` : v);
 export function formatUsdt(value: string, locale: string) {
   const compact = value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
@@ -142,8 +150,8 @@ export function TopupManagementTable() {
     networks: Record<string, boolean>;
     auto_settlement_enabled: boolean;
     usdt_to_vnd: string;
-    fee_percent: string;
   } | null>(null);
+  const [unclaimed, setUnclaimed] = useState<UnclaimedDeposit[]>([]);
   const [q, setQ] = useState("");
   const keyword = useDebounce(q.trim(), 300);
   const [method, setMethod] = useState("all");
@@ -184,6 +192,18 @@ export function TopupManagementTable() {
       active = false;
     };
   }, [t]);
+  async function loadUnclaimed() {
+    try {
+      const response = await api.get("/api/user/binance/deposits");
+      if (isApiSuccess(response.data)) setUnclaimed(response.data.data ?? []);
+    } catch {
+      setError(t("Unable to load unclaimed USDT deposits."));
+    }
+  }
+  useEffect(() => {
+    void loadUnclaimed();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Status, payment method and time are filtered by the server.
   const rows = useMemo(
     () => [...(listQuery.data?.items ?? [])].sort((a, b) => b.create_time - a.create_time),
@@ -217,12 +237,21 @@ export function TopupManagementTable() {
       setBusy("");
     }
   }
-  async function action(trade: string, kind: "reconcile" | "review") {
+  async function action(trade: string, kind: "reconcile" | "review" | "approve" | "reject") {
     setBusy(trade);
     setError("");
     try {
       let response;
-      if (kind === "review") {
+      if (kind === "approve") {
+        if (!window.confirm(t("Approve this USDT top-up and add the credits?"))) return;
+        response = await api.post(`/api/user/binance/orders/${encodeURIComponent(trade)}/approve`);
+      } else if (kind === "reject") {
+        const reason = window.prompt(t("Reject reason:"));
+        if (!reason?.trim()) return;
+        response = await api.post(`/api/user/binance/orders/${encodeURIComponent(trade)}/reject`, {
+          reason,
+        });
+      } else if (kind === "review") {
         const reason = window.prompt(t("Review reason:"));
         if (!reason?.trim()) return;
         response = await api.post(`/api/user/binance/orders/${encodeURIComponent(trade)}/review`, {
@@ -233,9 +262,29 @@ export function TopupManagementTable() {
           `/api/user/binance/orders/${encodeURIComponent(trade)}/reconcile`,
         );
       if (!isApiSuccess(response.data)) throw new Error("rejected");
-      await history.refresh();
+      await Promise.all([history.refresh(), loadUnclaimed()]);
     } catch {
       setError(t("Unable to update the order. Please refresh and try again."));
+    } finally {
+      setBusy("");
+    }
+  }
+  async function assign(deposit: UnclaimedDeposit) {
+    const userId = Number(window.prompt(t("Assign {{amount}} USDT to user ID:", { amount: formatUsdt(deposit.amount_usdt, locale) })));
+    if (!Number.isInteger(userId) || userId <= 0) return;
+    const reason = window.prompt(t("Reason:"));
+    if (!reason?.trim()) return;
+    setBusy(`deposit-${deposit.id}`);
+    setError("");
+    try {
+      const response = await api.post(`/api/user/binance/deposits/${deposit.id}/assign`, {
+        user_id: userId,
+        reason,
+      });
+      if (!isApiSuccess(response.data)) throw new Error(response.data?.message || "rejected");
+      await Promise.all([history.refresh(), loadUnclaimed()]);
+    } catch (err) {
+      setError(err instanceof Error && err.message !== "rejected" ? t(err.message) : t("Unable to update the order. Please refresh and try again."));
     } finally {
       setBusy("");
     }
@@ -255,13 +304,44 @@ export function TopupManagementTable() {
             USDT · {cfg.enabled ? t("Enabled") : t("Disabled")} · BEP20{" "}
             {cfg.networks?.BEP20 ? "✓" : "—"} · TRC20 {cfg.networks?.TRC20 ? "✓" : "—"} ·{" "}
             {t("Auto credit")} {cfg.auto_settlement_enabled ? t("Enabled") : t("Disabled")} ·{" "}
-            {Number(cfg.usdt_to_vnd || 0).toLocaleString(locale)} VND · {t("Fee")}{" "}
-            {cfg.fee_percent || 0}%
+            {Number(cfg.usdt_to_vnd || 0).toLocaleString(locale)} VND
           </summary>
           <div className="mt-4 text-sm text-muted-foreground">
             {t("Detailed settings are managed in the current admin configuration.")}
           </div>
         </details>
+      )}
+      {unclaimed.length > 0 && (
+        <section className="rounded-2xl border border-warning/40 bg-card p-5" data-testid="unclaimed-deposits">
+          <h3 className="font-semibold">
+            {t("Unclaimed USDT deposits")} ({unclaimed.length})
+          </h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("Received on Binance but no customer has entered the transaction ID yet.")}
+          </p>
+          <ul className="mt-3 divide-y text-sm">
+            {unclaimed.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span className="tabular-nums">
+                  {date.format(new Date(d.insert_time))} {clock.format(new Date(d.insert_time))} ·{" "}
+                  <b>{formatUsdt(d.amount_usdt, locale)} USDT</b> · {d.network}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={d.tx_id}>
+                  {d.tx_id}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-2 text-xs"
+                  disabled={busy !== ""}
+                  onClick={() => void assign(d)}
+                >
+                  {t("Assign to user")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
@@ -531,7 +611,34 @@ export function TopupManagementTable() {
                           )}
                           {/* Reconcile/Review call the Binance order endpoints; SePay
                               review rows are resolved with Confirm bank receipt. */}
-                          {review && b && (
+                          {review && b?.status === "review" && b.matched_deposit_id ? (
+                            <div className="space-y-1">
+                              {b.verification_reason && (
+                                <div className="max-w-48 text-xs text-muted-foreground">
+                                  {t(b.verification_reason)}
+                                </div>
+                              )}
+                              <div className="flex gap-1">
+                                <Button
+                                  size="sm"
+                                  className="h-8 px-2 text-xs"
+                                  disabled={busy === r.trade_no}
+                                  onClick={() => void action(r.trade_no, "approve")}
+                                >
+                                  {t("Approve")}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 px-2 text-xs"
+                                  disabled={busy === r.trade_no}
+                                  onClick={() => void action(r.trade_no, "reject")}
+                                >
+                                  {t("Reject")}
+                                </Button>
+                              </div>
+                            </div>
+                          ) : review && b && (
                             <div className="flex gap-1">
                               <Button
                                 size="sm"

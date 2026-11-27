@@ -143,7 +143,7 @@ func (p *BinancePoller) pollNetwork(ctx context.Context, cfg model.BinanceConfig
 		return failCheckpoint(p.AccountScope, uiNetwork, p.Owner, err)
 	}
 	for _, row := range rows {
-		if err := p.ingestAndMatch(ctx, cfg, uiNetwork, providerNetwork, row); err != nil {
+		if err := p.ingestDeposit(cfg, uiNetwork, providerNetwork, row); err != nil {
 			return failCheckpoint(p.AccountScope, uiNetwork, p.Owner, err)
 		}
 		if row.InsertTime.After(cp.LastInsertTime) {
@@ -153,93 +153,33 @@ func (p *BinancePoller) pollNetwork(ctx context.Context, cfg model.BinanceConfig
 	return finishBinanceCheckpoint(p.AccountScope, uiNetwork, p.Owner, cp.LastInsertTime, now)
 }
 
-func (p *BinancePoller) ingestAndMatch(ctx context.Context, cfg model.BinanceConfig, uiNetwork, providerNetwork string, row BinanceDepositRecord) error {
+// ingestDeposit stores one Binance deposit row. Deposits are no longer matched
+// to orders by amount: a deposit is credited only when a customer claims it by
+// its transaction id or a root administrator assigns it to a user.
+func (p *BinancePoller) ingestDeposit(cfg model.BinanceConfig, uiNetwork, providerNetwork string, row BinanceDepositRecord) error {
 	if row.ProviderDepositID == "" || row.Coin != BinanceCoinUSDT || row.Network != providerNetwork || row.Address == "" || row.AmountUnits <= 0 || row.InsertTime.IsZero() {
 		return errors.New("invalid Binance deposit record")
 	}
-	address := cfg.Addresses[uiNetwork]
 	now := p.now()
-	matchStatus := model.BinanceDepositUnmatched
-	reason := ""
-	if address == "" || row.Address != address {
+	// Deposit history is polled with an overlap window. A replay refreshes
+	// provider metadata only, so it never changes who owns the deposit.
+	var existing model.BinanceDeposit
+	err := model.DB.Where("account_scope = ? AND provider_deposit_id = ?", p.AccountScope, row.ProviderDepositID).First(&existing).Error
+	if err == nil {
+		return model.DB.Model(&existing).Updates(map[string]any{"status": row.Status, "confirm_times": row.ConfirmTimes, "travel_rule_status": row.TravelRuleStatus, "tx_id": row.TxID, "updated_at": now}).Error
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	matchStatus, reason := model.BinanceDepositUnmatched, ""
+	if address := cfg.Addresses[uiNetwork]; address == "" || row.Address != address {
 		matchStatus, reason = model.BinanceDepositReview, "deposit address does not match configured address"
 	}
 	deposit := model.BinanceDeposit{AccountScope: p.AccountScope, ProviderDepositID: row.ProviderDepositID, Coin: model.BinanceCoinUSDT, Network: uiNetwork, Address: row.Address, AmountUnits: row.AmountUnits, AmountUSDT: formatUnits(row.AmountUnits), TxID: row.TxID, Status: row.Status, ConfirmTimes: row.ConfirmTimes, TravelRuleStatus: row.TravelRuleStatus, InsertTime: row.InsertTime, DetectedAt: now, MatchStatus: matchStatus, ReviewReason: reason}
-	// Deposit history is polled with an overlap window. Once a deposit has
-	// settled, a replay must refresh provider metadata without downgrading its
-	// durable settlement state or losing the matched order.
-	var existing model.BinanceDeposit
-	if err := model.DB.Where("account_scope = ? AND provider_deposit_id = ?", p.AccountScope, row.ProviderDepositID).First(&existing).Error; err == nil && existing.MatchStatus == model.BinanceDepositSettled {
-		return model.DB.Model(&existing).Updates(map[string]any{"status": row.Status, "confirm_times": row.ConfirmTimes, "travel_rule_status": row.TravelRuleStatus, "tx_id": row.TxID, "updated_at": now}).Error
-	} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	if err := model.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "account_scope"}, {Name: "provider_deposit_id"}}, DoUpdates: clause.Assignments(map[string]any{"status": row.Status, "confirm_times": row.ConfirmTimes, "travel_rule_status": row.TravelRuleStatus, "tx_id": row.TxID, "match_status": matchStatus, "review_reason": reason, "updated_at": now})}).Create(&deposit).Error; err != nil {
-		return err
-	}
-	if row.Status != model.BinanceDepositSuccess || cfg.ConfirmationMinimum > 0 && parseConfirmations(row.ConfirmTimes) < cfg.ConfirmationMinimum {
-		return nil
-	}
-	if matchStatus == model.BinanceDepositReview {
-		return nil
-	}
-	if !binanceTravelRuleCleared(row.TravelRuleStatus) {
-		_ = model.DB.Model(&model.BinanceDeposit{}).Where("account_scope = ? AND provider_deposit_id = ?", p.AccountScope, row.ProviderDepositID).Updates(map[string]any{"match_status": model.BinanceDepositReview, "review_reason": "travel rule status is not complete"})
-		return nil
-	}
-	var matches []model.BinanceTopUp
-	if err := model.DB.Where("account_scope = ? AND network = ? AND deposit_address = ? AND amount_units = ? AND status IN ? AND created_at <= ? AND late_reconcile_until >= ?", p.AccountScope, uiNetwork, address, row.AmountUnits, []string{model.BinanceOrderPending, model.BinanceOrderReview}, row.InsertTime, row.InsertTime).Find(&matches).Error; err != nil {
-		return err
-	}
-	if len(matches) != 1 {
-		if len(matches) == 0 {
-			var candidates []model.BinanceTopUp
-			if err := model.DB.Where("account_scope = ? AND network = ? AND deposit_address = ? AND status IN ? AND created_at <= ? AND late_reconcile_until >= ?", p.AccountScope, uiNetwork, address, []string{model.BinanceOrderPending, model.BinanceOrderReview}, row.InsertTime, row.InsertTime).Find(&candidates).Error; err != nil {
-				return err
-			}
-			if len(candidates) == 1 && candidates[0].AmountUnits != row.AmountUnits {
-				reason := "deposit amount differs from order"
-				_ = model.DB.Model(&deposit).Updates(map[string]any{"match_status": model.BinanceDepositReview, "review_reason": reason})
-				if row.AmountUnits < candidates[0].AmountUnits {
-					_ = model.DB.Model(&candidates[0]).Updates(map[string]any{"status": model.BinanceOrderPartial, "verification_reason": reason})
-				}
-				return nil
-			}
-		}
-		if len(matches) > 1 {
-			_ = model.DB.Model(&deposit).Updates(map[string]any{"match_status": model.BinanceDepositReview, "review_reason": "ambiguous order match"})
-		}
-		return nil
-	}
-	order := matches[0]
-	if err := model.DB.Transaction(func(tx *gorm.DB) error {
-		var locked model.BinanceDeposit
-		query := tx
-		if !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
-			query = tx.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		if err := query.Where("account_scope = ? AND provider_deposit_id = ?", p.AccountScope, row.ProviderDepositID).First(&locked).Error; err != nil {
-			return err
-		}
-		if locked.MatchStatus == model.BinanceDepositSettled {
-			return nil
-		}
-		if locked.MatchedOrderID != nil && *locked.MatchedOrderID != order.ID {
-			return errors.New("deposit already matched to another order")
-		}
-		return tx.Model(&locked).Updates(map[string]any{"match_status": model.BinanceDepositMatched, "matched_order_id": order.ID}).Error
-	}); err != nil {
-		return err
-	}
-	if cfg.AutoSettlementEnabled {
-		_, err := model.SettleBinanceDeposit(p.AccountScope, row.ProviderDepositID, order.TradeNo)
-		return err
-	}
-	return nil
+	return model.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&deposit).Error
 }
 
 func formatUnits(units int64) string    { return fmt.Sprintf("%d.%06d", units/1_000_000, units%1_000_000) }
-func parseConfirmations(raw string) int { var n int; _, _ = fmt.Sscanf(raw, "%d", &n); return n }
 func maxInt(a, b int) int {
 	if a > b {
 		return a

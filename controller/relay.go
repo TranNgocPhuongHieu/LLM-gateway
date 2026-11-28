@@ -576,6 +576,7 @@ func relayToChannelWithRPMQueue(c *gin.Context, relayInfo *relaycommon.RelayInfo
 		if !shouldRequeueOnUpstreamRateLimit(c, relayInfo, channel, newAPIError, deadline) {
 			return newAPIError
 		}
+		model.PauseChannelAfterRateLimit(channel.Id)
 		logger.LogInfo(c, fmt.Sprintf("channel #%d returned 429; queued for its next requests-per-minute slot", channel.Id))
 		// The first attempt may carry only the channel's id, type and name, so
 		// reload the full channel before setting up the next attempt.

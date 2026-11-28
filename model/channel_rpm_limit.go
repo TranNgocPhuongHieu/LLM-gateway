@@ -13,10 +13,17 @@ import (
 // the cap wait for a free slot instead of being sent.
 var channelRPMWindow = time.Minute
 
+// channelRPMPauseAfter429 is how long a capped channel takes no new requests
+// after the upstream answers 429.
+var channelRPMPauseAfter429 = 5 * time.Second
+
 var (
 	channelRPMMu     sync.Mutex
 	channelRPMLimits = map[int]int{}
 	channelRPMUses   = map[int][]time.Time{}
+	// channelRPMPausedUntil holds capped channels back after an upstream 429,
+	// since the upstream also counts rejected requests in its window.
+	channelRPMPausedUntil = map[int]time.Time{}
 
 	channelRPMNow = time.Now
 )
@@ -81,14 +88,18 @@ func WaitChannelRPMSlot(ctx context.Context, channelID int, deadline time.Time) 
 		}
 		now := channelRPMNow()
 		uses := pruneChannelRPMUses(channelID, now)
-		if len(uses) < limit {
+		var wake time.Duration
+		if pausedUntil := channelRPMPausedUntil[channelID]; now.Before(pausedUntil) {
+			wake = pausedUntil.Sub(now)
+		} else if len(uses) < limit {
 			channelRPMUses[channelID] = append(uses, now)
 			channelRPMMu.Unlock()
 			return nil
+		} else {
+			// The oldest use leaves the window first; a later caller may still
+			// take the slot, in which case this one loops and waits again.
+			wake = uses[0].Add(channelRPMWindow).Sub(now)
 		}
-		// The oldest use leaves the window first; a later caller may still take
-		// the slot, in which case this one loops and waits again.
-		wake := uses[0].Add(channelRPMWindow).Sub(now)
 		channelRPMMu.Unlock()
 
 		if !now.Before(deadline) {
@@ -107,5 +118,19 @@ func WaitChannelRPMSlot(ctx context.Context, channelID int, deadline time.Time) 
 			return ctx.Err()
 		case <-timer.C:
 		}
+	}
+}
+
+// PauseChannelAfterRateLimit stops a capped channel from taking new requests
+// for channelRPMPauseAfter429 after the upstream answered 429.
+func PauseChannelAfterRateLimit(channelID int) {
+	channelRPMMu.Lock()
+	defer channelRPMMu.Unlock()
+	if channelRPMLimits[channelID] <= 0 {
+		return
+	}
+	until := channelRPMNow().Add(channelRPMPauseAfter429)
+	if until.After(channelRPMPausedUntil[channelID]) {
+		channelRPMPausedUntil[channelID] = until
 	}
 }

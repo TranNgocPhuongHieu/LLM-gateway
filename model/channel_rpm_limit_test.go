@@ -11,11 +11,14 @@ func useRealRPMClock(t *testing.T, window time.Duration, limits map[int]int) {
 	t.Helper()
 	channelRPMMu.Lock()
 	oldLimits, oldUses, oldNow, oldWindow := channelRPMLimits, channelRPMUses, channelRPMNow, channelRPMWindow
+	oldPaused, oldPause := channelRPMPausedUntil, channelRPMPauseAfter429
 	channelRPMLimits, channelRPMUses, channelRPMNow, channelRPMWindow = limits, map[int][]time.Time{}, time.Now, window
+	channelRPMPausedUntil = map[int]time.Time{}
 	channelRPMMu.Unlock()
 	t.Cleanup(func() {
 		channelRPMMu.Lock()
 		channelRPMLimits, channelRPMUses, channelRPMNow, channelRPMWindow = oldLimits, oldUses, oldNow, oldWindow
+		channelRPMPausedUntil, channelRPMPauseAfter429 = oldPaused, oldPause
 		channelRPMMu.Unlock()
 	})
 }
@@ -71,5 +74,23 @@ func TestWaitChannelRPMSlotStopsOnCancelAndDeadline(t *testing.T) {
 	go func() { time.Sleep(20 * time.Millisecond); cancel() }()
 	if err := WaitChannelRPMSlot(ctx, 25, time.Now().Add(5*time.Second)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel: got %v, want context.Canceled", err)
+	}
+}
+
+func TestPauseAfterRateLimitHoldsCappedChannel(t *testing.T) {
+	useRealRPMClock(t, time.Minute, map[int]int{25: 30})
+	channelRPMPauseAfter429 = 120 * time.Millisecond
+	PauseChannelAfterRateLimit(25)
+	PauseChannelAfterRateLimit(26) // uncapped: no pause
+	start := time.Now()
+	if err := WaitChannelRPMSlot(context.Background(), 25, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(start); waited < 100*time.Millisecond {
+		t.Fatalf("request sent %v after a 429, want it held for the pause", waited)
+	}
+	start = time.Now()
+	if err := WaitChannelRPMSlot(context.Background(), 26, time.Now().Add(time.Second)); err != nil || time.Since(start) > 50*time.Millisecond {
+		t.Fatalf("uncapped channel paused: err=%v waited=%v", err, time.Since(start))
 	}
 }

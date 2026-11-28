@@ -577,7 +577,13 @@ func relayToChannelWithRPMQueue(c *gin.Context, relayInfo *relaycommon.RelayInfo
 			return newAPIError
 		}
 		logger.LogInfo(c, fmt.Sprintf("channel #%d returned 429; queued for its next requests-per-minute slot", channel.Id))
-		if setupErr := middleware.SetupContextForSelectedChannel(c, channel, relayInfo.OriginModelName); setupErr != nil {
+		// The first attempt may carry only the channel's id, type and name, so
+		// reload the full channel before setting up the next attempt.
+		fullChannel, cacheErr := model.CacheGetChannel(channel.Id)
+		if cacheErr != nil || fullChannel == nil {
+			return newAPIError
+		}
+		if setupErr := middleware.SetupContextForSelectedChannel(c, fullChannel, relayInfo.OriginModelName); setupErr != nil {
 			return setupErr
 		}
 	}

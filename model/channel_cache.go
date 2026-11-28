@@ -88,16 +88,21 @@ func InitChannelCache() (err error) {
 	defer cancel()
 	newChannelId2channel := make(map[int]*Channel)
 	newChannel2advancedCustomConfig := make(map[int]*kitdto.AdvancedCustomConfig)
+	newRPMLimits := make(map[int]int)
 	var channels []*Channel
 	if err := DB.WithContext(ctx).Find(&channels).Error; err != nil {
 		return fmt.Errorf("read channels: %w", err)
 	}
 	for _, channel := range channels {
 		newChannelId2channel[channel.Id] = channel
+		otherSettings := channel.GetOtherSettings()
 		if channel.Type == constant.ChannelTypeAdvancedCustom {
-			if config := channel.GetOtherSettings().AdvancedCustom; config != nil {
+			if config := otherSettings.AdvancedCustom; config != nil {
 				newChannel2advancedCustomConfig[channel.Id] = config
 			}
+		}
+		if otherSettings.RPMLimit > 0 {
+			newRPMLimits[channel.Id] = otherSettings.RPMLimit
 		}
 	}
 	var abilities []*Ability
@@ -163,6 +168,7 @@ func InitChannelCache() (err error) {
 	channelsIDM = newChannelId2channel
 	channel2advancedCustomConfig = newChannel2advancedCustomConfig
 	channelSyncLock.Unlock()
+	setChannelRPMLimits(newRPMLimits)
 	// Lock ordering: InvalidatePricingCache acquires updatePricingLock, and
 	// GetPricing (holding updatePricingLock) nests channelSyncLock.RLock via
 	// loadPricingAdvancedCustomConfigs. channelSyncLock MUST be released before
@@ -370,6 +376,7 @@ func CacheUpdateChannel(channel *Channel) {
 		logger.LogDebug(nil, "CacheUpdateChannel before: id=%d, name=%s, status=%d, polling_index=%d", channel.Id, channel.Name, channel.Status, oldChannel.ChannelInfo.MultiKeyPollingIndex)
 	}
 	channelsIDM[channel.Id] = channel
+	setChannelRPMLimit(channel.Id, channel.GetOtherSettings().RPMLimit)
 	if channel2advancedCustomConfig == nil {
 		channel2advancedCustomConfig = make(map[int]*kitdto.AdvancedCustomConfig)
 	}

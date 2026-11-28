@@ -822,3 +822,197 @@ func LogBinanceWorkerError(err error) {
 		common.SysError("Binance worker: " + err.Error())
 	}
 }
+
+// BinanceClaimRequestPrefix marks orders created from a claimed deposit; their
+// request_id is the prefix plus the provider deposit id.
+const BinanceClaimRequestPrefix = "claim:"
+
+var (
+	ErrBinanceDepositNotFound  = errors.New("binance deposit not found yet")
+	ErrBinanceDepositPending   = errors.New("binance deposit is not confirmed yet")
+	ErrBinanceDepositAmbiguous = errors.New("binance transaction id matches several deposits; administrator review required")
+)
+
+// FindBinanceDepositsByTxID returns the deposits of one account scope whose
+// provider transaction id equals txID, ignoring case.
+func FindBinanceDepositsByTxID(accountScope, txID string) ([]BinanceDeposit, error) {
+	var deposits []BinanceDeposit
+	err := DB.Where("account_scope = ? AND LOWER(tx_id) = ?", accountScope, strings.ToLower(txID)).Order("id ASC").Find(&deposits).Error
+	return deposits, err
+}
+
+// ListUnclaimedBinanceDeposits returns successful deposits that no order owns.
+func ListUnclaimedBinanceDeposits(accountScope string, limit int) ([]BinanceDeposit, error) {
+	var deposits []BinanceDeposit
+	err := DB.Where("account_scope = ? AND matched_order_id IS NULL AND match_status = ? AND status = ?", accountScope, BinanceDepositUnmatched, BinanceDepositSuccess).Order("insert_time DESC").Limit(limit).Find(&deposits).Error
+	return deposits, err
+}
+
+// BinanceClaimInput is the credit snapshot computed from the amount Binance
+// reports for one deposit. Review keeps the order unpaid until a root
+// administrator approves it.
+type BinanceClaimInput struct {
+	AccountScope string
+	DepositID    int64
+	UserID       int
+	AmountVND    int64
+	Credits      int64
+	Quota        int
+	ExchangeRate string
+	BonusPercent string
+	Review       bool
+	ReviewReason string
+}
+
+// ClaimBinanceDeposit binds one unowned deposit to userID and either credits
+// it immediately or leaves it for administrator review. A deposit is owned by
+// at most one order; a repeated claim by the same user returns that order.
+func ClaimBinanceDeposit(in BinanceClaimInput) (*BinanceTopUp, error) {
+	if in.AccountScope == "" || in.DepositID <= 0 || in.UserID <= 0 || in.AmountVND <= 0 || in.Credits <= 0 || in.Quota <= 0 {
+		return nil, errors.New("invalid binance claim input")
+	}
+	var order BinanceTopUp
+	credited := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var deposit BinanceDeposit
+		if err := lockForUpdate(tx).Where("id = ? AND account_scope = ?", in.DepositID, in.AccountScope).First(&deposit).Error; err != nil {
+			return ErrBinanceDepositNotFound
+		}
+		if deposit.MatchedOrderID != nil {
+			if err := tx.Where("id = ?", *deposit.MatchedOrderID).First(&order).Error; err != nil {
+				return err
+			}
+			if order.UserID != in.UserID {
+				return ErrBinanceDepositUsed
+			}
+			return nil
+		}
+		if deposit.MatchStatus != BinanceDepositUnmatched {
+			return ErrBinanceDepositUsed
+		}
+		if deposit.Status != BinanceDepositSuccess {
+			return ErrBinanceDepositPending
+		}
+		var user User
+		if err := lockForUpdate(tx).First(&user, in.UserID).Error; err != nil {
+			return err
+		}
+		now := time.Now()
+		tradeNo := "BN" + common.GetRandomString(28)
+		topup := TopUp{UserId: in.UserID, Amount: in.Credits, Money: float64(in.AmountVND), TradeNo: tradeNo, PaymentMethod: "binance_usdt_" + deposit.Network, PaymentProvider: PaymentProviderBinance, Status: common.TopUpStatusPending, CreateTime: now.Unix()}
+		if err := tx.Create(&topup).Error; err != nil {
+			return err
+		}
+		order = BinanceTopUp{TopUpID: topup.Id, UserID: in.UserID, RequestID: BinanceClaimRequestPrefix + deposit.ProviderDepositID, AccountScope: in.AccountScope, TradeNo: tradeNo, Network: deposit.Network, Coin: BinanceCoinUSDT, DepositAddress: deposit.Address, AmountUnits: deposit.AmountUnits, RequestedAmountUnits: deposit.AmountUnits, RequestedAmountUSDT: deposit.AmountUSDT, FeeAmountUSDT: "0", PayableAmountUSDT: deposit.AmountUSDT, AmountUSDT: deposit.AmountUSDT, AmountVND: in.AmountVND, Credits: in.Credits, QuotaSnapshot: in.Quota, ExchangeRateSnapshot: in.ExchangeRate, FeePercentSnapshot: "0", BonusSnapshot: in.BonusPercent, Status: BinanceOrderReview, VerificationReason: in.ReviewReason, ExpiresAt: now, LateReconcileUntil: now, MatchedDepositID: &deposit.ID}
+		if err := tx.Create(&order).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&deposit).Updates(map[string]any{"match_status": BinanceDepositMatched, "matched_order_id": order.ID, "review_reason": in.ReviewReason}).Error; err != nil {
+			return err
+		}
+		if in.Review {
+			return nil
+		}
+		credited = true
+		return settleBinanceClaimTx(tx, &order, &deposit, now)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if credited {
+		recordBinanceClaimCredit(&order)
+	}
+	return &order, nil
+}
+
+// settleBinanceClaimTx credits a claimed order inside tx. The caller holds the
+// deposit row lock; the topup row is re-checked so a credit happens once.
+func settleBinanceClaimTx(tx *gorm.DB, order *BinanceTopUp, deposit *BinanceDeposit, now time.Time) error {
+	if order.MatchedDepositID == nil || *order.MatchedDepositID != deposit.ID || deposit.MatchedOrderID == nil || *deposit.MatchedOrderID != order.ID || deposit.Status != BinanceDepositSuccess || deposit.AmountUnits != order.AmountUnits {
+		return ErrBinanceMatchConflict
+	}
+	if err := creditTopUpQuota(tx, order.UserID, order.QuotaSnapshot, nil); err != nil {
+		return err
+	}
+	updated := tx.Model(&TopUp{}).Where("id = ? AND payment_provider = ? AND status = ?", order.TopUpID, PaymentProviderBinance, common.TopUpStatusPending).Updates(map[string]any{"status": common.TopUpStatusSuccess, "complete_time": now.Unix()})
+	if updated.Error != nil {
+		return updated.Error
+	}
+	if updated.RowsAffected != 1 {
+		return ErrBinanceMatchConflict
+	}
+	if err := tx.Model(order).Updates(map[string]any{"status": BinanceOrderPaid, "paid_at": now}).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(deposit).Updates(map[string]any{"match_status": BinanceDepositSettled}).Error; err != nil {
+		return err
+	}
+	return tx.Create(&BinanceSettlementAudit{AccountScope: order.AccountScope, ProviderDepositID: deposit.ProviderDepositID, DepositID: deposit.ID, BinanceOrderID: order.ID, TopUpID: order.TopUpID, UserID: order.UserID, Quota: order.QuotaSnapshot, SettledAt: now}).Error
+}
+
+func recordBinanceClaimCredit(order *BinanceTopUp) {
+	syncCreditUserQuotaCache(order.UserID, order.QuotaSnapshot, "binance topup")
+	RecordTopupLog(order.UserID, fmt.Sprintf("Binance USDT: %s USDT / %d credits / %s", strings.TrimRight(strings.TrimRight(order.AmountUSDT, "0"), "."), order.Credits, order.TradeNo), "", "binance_usdt", PaymentProviderBinance)
+}
+
+// lockBinanceClaimForReview locks a claimed order in review and its deposit.
+func lockBinanceClaimForReview(tx *gorm.DB, tradeNo string) (BinanceTopUp, BinanceDeposit, error) {
+	var order BinanceTopUp
+	var deposit BinanceDeposit
+	if err := lockForUpdate(tx).Where("trade_no = ?", tradeNo).First(&order).Error; err != nil {
+		return order, deposit, ErrBinanceOrderNotFound
+	}
+	if !strings.HasPrefix(order.RequestID, BinanceClaimRequestPrefix) || order.Status != BinanceOrderReview || order.MatchedDepositID == nil {
+		return order, deposit, ErrBinanceMatchConflict
+	}
+	if err := lockForUpdate(tx).Where("id = ?", *order.MatchedDepositID).First(&deposit).Error; err != nil {
+		return order, deposit, ErrBinanceMatchConflict
+	}
+	if deposit.MatchStatus != BinanceDepositMatched {
+		return order, deposit, ErrBinanceMatchConflict
+	}
+	return order, deposit, nil
+}
+
+// ApproveBinanceClaim credits a claimed order that was held for review.
+func ApproveBinanceClaim(tradeNo string) (*BinanceTopUp, error) {
+	var order BinanceTopUp
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var deposit BinanceDeposit
+		var err error
+		order, deposit, err = lockBinanceClaimForReview(tx, tradeNo)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&order).Update("verification_reason", "").Error; err != nil {
+			return err
+		}
+		return settleBinanceClaimTx(tx, &order, &deposit, time.Now())
+	})
+	if err != nil {
+		return nil, err
+	}
+	recordBinanceClaimCredit(&order)
+	return &order, nil
+}
+
+// RejectBinanceClaim voids a claimed order held for review and releases its
+// deposit so an administrator can assign it to the right user.
+func RejectBinanceClaim(tradeNo, reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return errors.New("review reason is required")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		order, deposit, err := lockBinanceClaimForReview(tx, tradeNo)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&order).Updates(map[string]any{"status": BinanceOrderVoided, "verification_reason": reason, "matched_deposit_id": nil}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&TopUp{}).Where("id = ? AND status = ?", order.TopUpID, common.TopUpStatusPending).Updates(map[string]any{"status": common.TopUpStatusFailed, "complete_time": time.Now().Unix()}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&deposit).Updates(map[string]any{"match_status": BinanceDepositUnmatched, "matched_order_id": nil, "review_reason": reason}).Error
+	})
+}

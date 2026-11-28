@@ -204,6 +204,7 @@ export const channelFormSchema = z
     allow_inference_geo: z.boolean().optional(), // OpenAI/Anthropic: inference geography
     allow_speed: z.boolean().optional(), // Anthropic: speed mode control
     claude_beta_query: z.boolean().optional(), // Anthropic: beta query passthrough
+    rpm_limit: z.number().int().min(0).optional(), // Requests per rolling minute; 0 = no cap
     // Upstream model update settings (stored in settings JSON)
     upstream_model_update_check_enabled: z.boolean().optional(),
     upstream_model_update_auto_sync_enabled: z.boolean().optional(),
@@ -274,6 +275,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   allow_inference_geo: false,
   allow_speed: false,
   claude_beta_query: false,
+  rpm_limit: 0,
   upstream_model_update_check_enabled: false,
   upstream_model_update_auto_sync_enabled: false,
   upstream_model_update_ignored_models: "",
@@ -328,6 +330,7 @@ export function transformChannelToFormDefaults(channel: Channel): ChannelFormVal
   let allowInferenceGeo = false;
   let allowSpeed = false;
   let claudeBetaQuery = false;
+  let rpmLimit = 0;
   let upstreamModelUpdateCheckEnabled = false;
   let upstreamModelUpdateAutoSyncEnabled = false;
   let upstreamModelUpdateIgnoredModels = "";
@@ -342,6 +345,10 @@ export function transformChannelToFormDefaults(channel: Channel): ChannelFormVal
       allowInferenceGeo = parsed.allow_inference_geo === true;
       allowSpeed = parsed.allow_speed === true;
       claudeBetaQuery = parsed.claude_beta_query === true;
+      rpmLimit =
+        typeof parsed.rpm_limit === "number" && parsed.rpm_limit > 0
+          ? Math.floor(parsed.rpm_limit)
+          : 0;
       upstreamModelUpdateCheckEnabled = parsed.upstream_model_update_check_enabled === true;
       upstreamModelUpdateAutoSyncEnabled = parsed.upstream_model_update_auto_sync_enabled === true;
       upstreamModelUpdateIgnoredModels = Array.isArray(parsed.upstream_model_update_ignored_models)
@@ -388,6 +395,7 @@ export function transformChannelToFormDefaults(channel: Channel): ChannelFormVal
     allow_inference_geo: allowInferenceGeo,
     allow_speed: allowSpeed,
     claude_beta_query: claudeBetaQuery,
+    rpm_limit: rpmLimit,
     allow_safety_identifier: allowSafetyIdentifier,
     upstream_model_update_check_enabled: upstreamModelUpdateCheckEnabled,
     upstream_model_update_auto_sync_enabled: upstreamModelUpdateAutoSyncEnabled,
@@ -486,6 +494,13 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     settingsObj.claude_beta_query = formData.claude_beta_query === true;
   } else if ("claude_beta_query" in settingsObj) {
     delete settingsObj.claude_beta_query;
+  }
+
+  // Requests-per-minute cap applies to every channel type.
+  if (formData.rpm_limit && formData.rpm_limit > 0) {
+    settingsObj.rpm_limit = Math.floor(formData.rpm_limit);
+  } else if ("rpm_limit" in settingsObj) {
+    delete settingsObj.rpm_limit;
   }
 
   // Upstream model update settings (for model-fetchable channel types)

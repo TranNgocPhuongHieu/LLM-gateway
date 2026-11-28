@@ -65,7 +65,7 @@ export interface TopupInfo {
   enable_binance_topup?: boolean
   binance_min_usdt?: string
   binance_max_usdt?: string
-  binance_fee_percent?: string
+  binance_addresses?: Record<string, string>
   binance_networks?: Record<string, boolean>
   /** Available payment methods */
   pay_methods: PaymentMethod[]

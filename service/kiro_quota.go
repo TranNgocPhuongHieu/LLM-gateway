@@ -39,10 +39,21 @@ type KiroQuotaReport struct {
 	TotalUsed      float64              `json:"total_used"`
 }
 
+// kiroRelayHosts are the hosts a Kiro channel may relay through. Quota checks
+// always use KiroQuotaURL on the original host, whichever relay host is set.
+var kiroRelayHosts = []string{"kiro.pix4k.com", "gateway.pix4k.com"}
+
 func IsKiroBaseURL(baseURL string) bool {
 	baseURL = strings.ToLower(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
-	return baseURL == "https://kiro.pix4k.com" || baseURL == "http://kiro.pix4k.com" ||
-		strings.HasPrefix(baseURL, "https://kiro.pix4k.com/") || strings.HasPrefix(baseURL, "http://kiro.pix4k.com/")
+	for _, host := range kiroRelayHosts {
+		for _, scheme := range []string{"https://", "http://"} {
+			origin := scheme + host
+			if baseURL == origin || strings.HasPrefix(baseURL, origin+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func CheckKiroQuotas(ctx context.Context, credentials []KiroQuotaCredential) KiroQuotaReport {

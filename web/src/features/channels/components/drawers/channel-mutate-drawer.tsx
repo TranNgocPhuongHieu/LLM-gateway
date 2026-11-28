@@ -1209,6 +1209,29 @@ export function ChannelMutateDrawer({ open, onOpenChange, currentRow }: ChannelM
 
       <FormField
         control={form.control}
+        name="rpm_limit"
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t("Requests per minute limit")}</FormLabel>
+            <FormControl>
+              <Input
+                type="number"
+                min={0}
+                step={1}
+                placeholder="0"
+                {...field}
+                value={field.value ?? 0}
+                onChange={(e) => field.onChange(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+              />
+            </FormControl>
+            <FormDescription>{t(FIELD_DESCRIPTIONS.RPM_LIMIT)}</FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+
+      <FormField
+        control={form.control}
         name="test_model"
         render={({ field }) => (
           <FormItem>

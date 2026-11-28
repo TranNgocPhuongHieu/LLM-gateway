@@ -4,8 +4,23 @@ import (
 	"slices"
 
 	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
+	"github.com/TranNgocPhuongHieu/LLM-gateway/dto"
 	"github.com/TranNgocPhuongHieu/LLM-gateway/setting/ratio_setting"
 )
+
+// IsChannelAtTopPriorityForGroupModel reports whether channel has the highest
+// priority among the channels that can serve modelName in group. Lower
+// priorities are fallbacks only, so a sticky route must not pin traffic there.
+func IsChannelAtTopPriorityForGroupModel(group string, modelName string, channel *Channel, filters []dto.ChannelFilter) bool {
+	if channel == nil {
+		return false
+	}
+	top, err := GetRandomSatisfiedChannel(group, modelName, 0, filters)
+	if err != nil || top == nil {
+		return false
+	}
+	return channel.GetPriority() >= top.GetPriority()
+}
 
 func IsChannelEnabledForGroupModel(group string, modelName string, channelID int) bool {
 	if group == "" || modelName == "" || channelID <= 0 {

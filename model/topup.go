@@ -599,6 +599,11 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		if topUp.PaymentProvider == PaymentProviderSepay {
 			return errors.New("SePay orders require provider reconciliation")
 		}
+		// Binance orders store credits (not USD) in Amount and settle through
+		// their deposit; completing them here would credit the wrong quota.
+		if topUp.PaymentProvider == PaymentProviderBinance {
+			return errors.New("Binance USDT orders must be approved from the USDT review")
+		}
 
 		// 幂等处理：已成功直接返回
 		if topUp.Status == common.TopUpStatusSuccess {

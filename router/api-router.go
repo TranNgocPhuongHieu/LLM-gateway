@@ -105,10 +105,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/sepay/orders/:trade_no", controller.GetSepayOrder)
 				selfRoute.POST("/sepay/orders/:trade_no/cancel", controller.CancelSepayOrder)
 				selfRoute.GET("/binance/config", controller.BinancePublicConfig)
-				selfRoute.POST("/binance/quote", middleware.CriticalRateLimit(), controller.BinanceQuote)
-				selfRoute.POST("/binance/orders", middleware.CriticalRateLimit(), controller.CreateBinanceOrder)
+				selfRoute.POST("/binance/claim", middleware.CriticalRateLimit(), controller.ClaimBinanceTransaction)
 				selfRoute.GET("/binance/orders/:trade_no", controller.GetBinanceOrder)
-				selfRoute.POST("/binance/orders/:trade_no/cancel", middleware.CriticalRateLimit(), controller.CancelBinanceOrder)
 				selfRoute.PUT("/setting", controller.UpdateUserSetting)
 
 				// 2FA routes
@@ -130,6 +128,10 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.POST("/sepay/orders/:trade_no/confirm", controller.SepayAdminConfirm)
 				adminRoute.POST("/binance/orders/:trade_no/reconcile", controller.BinanceAdminReconcile)
 				adminRoute.POST("/binance/orders/:trade_no/review", controller.BinanceAdminReview)
+				adminRoute.POST("/binance/orders/:trade_no/approve", controller.BinanceAdminApprove)
+				adminRoute.POST("/binance/orders/:trade_no/reject", controller.BinanceAdminReject)
+				adminRoute.GET("/binance/deposits", controller.BinanceAdminUnclaimedDeposits)
+				adminRoute.POST("/binance/deposits/:id/assign", controller.BinanceAdminAssignDeposit)
 				adminRoute.GET("/search", controller.SearchUsers)
 				adminRoute.DELETE("/:id/bindings/:binding_type", controller.AdminClearUserBinding)
 				adminRoute.GET("/:id", controller.GetUser)

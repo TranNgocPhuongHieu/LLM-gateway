@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TranNgocPhuongHieu/LLM-gateway/model"
 )
 
 func TestValidateReadOnlyRestrictions(t *testing.T) {
@@ -275,5 +277,60 @@ func TestBuildBinanceQuoteRejectsInvalidVNDPerUSD(t *testing.T) {
 		if _, err := BuildBinanceQuote(QuoteInput{BaseUSDT: "10", FeePercent: "0", USDTToVND: "26000", QuotaPerUnit: "500000", VNDPerUSD: rate, BonusPercent: "0", MinUSDT: "10"}); err == nil {
 			t.Fatalf("expected error for VND/USD rate %q", rate)
 		}
+	}
+}
+
+func TestNormalizeBinanceTxID(t *testing.T) {
+	hash := "0x" + strings.Repeat("a1", 32)
+	tron := strings.Repeat("b2", 32)
+	cases := []struct {
+		in      string
+		want    string
+		onChain bool
+	}{
+		{" 412345678 ", "Off-chain transfer 412345678", false},
+		{"Off-chain transfer 412345678", "Off-chain transfer 412345678", false},
+		{"off-chain TRANSFER   412345678", "Off-chain transfer 412345678", false},
+		{"Internal transfer 412345678", "Off-chain transfer 412345678", false},
+		{strings.ToUpper(hash[2:]), strings.ToLower(hash[2:]), true},
+		{"0x" + strings.ToUpper(hash[2:]), hash, true},
+		{"https://bscscan.com/tx/" + hash + "?utm=1", hash, true},
+		{"https://tronscan.org/#/transaction/" + tron, tron, true},
+	}
+	for _, tc := range cases {
+		got, onChain, err := NormalizeBinanceTxID(tc.in)
+		if err != nil || got != tc.want || onChain != tc.onChain {
+			t.Fatalf("NormalizeBinanceTxID(%q) = %q, %v, %v; want %q, %v", tc.in, got, onChain, err, tc.want, tc.onChain)
+		}
+	}
+	for _, bad := range []string{"", "12345", "hello", "0x1234", strings.Repeat("9", 31), "Off-chain transfer abc", hash + "ff", strings.Repeat("x", 600)} {
+		if got, _, err := NormalizeBinanceTxID(bad); err == nil {
+			t.Fatalf("NormalizeBinanceTxID(%q) accepted as %q", bad, got)
+		}
+	}
+}
+
+func TestBinanceClaimQuoteIgnoresFeeAndUsesReceivedAmount(t *testing.T) {
+	cfg := model.BinanceConfig{FeePercent: "2", USDTToVND: "26000", MinUSDT: "10", MaxUSDT: "1000", BonusTiers: []model.BinanceBonusTier{{MinUSDT: "10", MaxUSDT: "20", Percent: "0"}, {MinUSDT: "20", MaxUSDT: "50", Percent: "10"}, {MinUSDT: "100", Percent: "20"}}}
+	q, err := BinanceClaimQuote(cfg, "100", "500000", "26000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.FeeUSDT != "0" || q.AmountVND != 2600000 || q.Credits != 3120 || q.BonusPercent != "20" {
+		t.Fatalf("unexpected claim quote: %+v", q)
+	}
+	// Amounts below the minimum still price (for review) without failing.
+	q, err = BinanceClaimQuote(cfg, "5", "500000", "26000")
+	if err != nil || q.Credits != 130 {
+		t.Fatalf("below-minimum quote: %+v err=%v", q, err)
+	}
+	if got := BinanceAmountOutsideLimits(cfg, "9.99"); got != "amount below minimum" {
+		t.Fatalf("minimum check: %q", got)
+	}
+	if got := BinanceAmountOutsideLimits(cfg, "1000.01"); got != "amount above maximum" {
+		t.Fatalf("maximum check: %q", got)
+	}
+	if got := BinanceAmountOutsideLimits(cfg, "1000"); got != "" {
+		t.Fatalf("in-range amount flagged: %q", got)
 	}
 }

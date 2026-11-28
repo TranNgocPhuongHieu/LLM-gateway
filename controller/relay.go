@@ -225,28 +225,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 
-		bodyStorage, bodyErr := common.GetBodyStorage(c)
-		if bodyErr != nil {
-			// Ensure consistent 413 for oversized bodies even when error occurs later (e.g., retry path)
-			if common.IsRequestBodyTooLargeError(bodyErr) || errors.Is(bodyErr, common.ErrRequestBodyTooLarge) {
-				newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusRequestEntityTooLarge, types.ErrOptionWithSkipRetry())
-			} else {
-				newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
-			}
+		newAPIError = relayToChannelWithRPMQueue(c, relayInfo, channel, relayFormat)
+		if isTerminalBodyError(newAPIError) {
 			break
-		}
-		c.Request.Body = io.NopCloser(bodyStorage)
-		c.Set(common.UpstreamRequestIdKey, "")
-
-		switch relayFormat {
-		case types.RelayFormatOpenAIRealtime:
-			newAPIError = relay.WssHelper(c, relayInfo)
-		case types.RelayFormatClaude:
-			newAPIError = relay.ClaudeHelper(c, relayInfo)
-		case types.RelayFormatGemini:
-			newAPIError = geminiRelayHandler(c, relayInfo)
-		default:
-			newAPIError = relayHandler(c, relayInfo)
 		}
 
 		if newAPIError == nil {
@@ -549,4 +530,72 @@ func RelayNotFound(c *gin.Context) {
 	c.JSON(http.StatusNotFound, gin.H{
 		"error": err,
 	})
+}
+
+// channelRPMMaxWait bounds how long a request queues for a capped channel.
+const channelRPMMaxWait = 10 * time.Minute
+
+var errRequestBodyUnavailable = errors.New("request body unavailable")
+
+// relayToChannelWithRPMQueue sends the request to channel. When the channel
+// has a requests-per-minute cap, the request first waits for a free slot, and
+// an upstream 429 puts it back in that queue instead of failing or moving to
+// another channel, as long as nothing has reached the client yet.
+func relayToChannelWithRPMQueue(c *gin.Context, relayInfo *relaycommon.RelayInfo, channel *model.Channel, relayFormat types.RelayFormat) *types.NewAPIError {
+	deadline := time.Now().Add(channelRPMMaxWait)
+	for {
+		if waitErr := model.WaitChannelRPMSlot(c.Request.Context(), channel.Id, deadline); waitErr != nil {
+			if errors.Is(waitErr, model.ErrChannelRPMWaitTimeout) {
+				return types.NewErrorWithStatusCode(waitErr, types.ErrorCodeGetChannelFailed, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+			}
+			return types.NewOpenAIError(fmt.Errorf("client request canceled: %w", waitErr), types.ErrorCodeBadResponse, http.StatusRequestTimeout, types.ErrOptionWithSkipRetry())
+		}
+
+		bodyStorage, bodyErr := common.GetBodyStorage(c)
+		if bodyErr != nil {
+			// Ensure consistent 413 for oversized bodies even when error occurs later (e.g., retry path)
+			if common.IsRequestBodyTooLargeError(bodyErr) || errors.Is(bodyErr, common.ErrRequestBodyTooLarge) {
+				return types.NewErrorWithStatusCode(fmt.Errorf("%w: %w", errRequestBodyUnavailable, bodyErr), types.ErrorCodeReadRequestBodyFailed, http.StatusRequestEntityTooLarge, types.ErrOptionWithSkipRetry())
+			}
+			return types.NewErrorWithStatusCode(fmt.Errorf("%w: %w", errRequestBodyUnavailable, bodyErr), types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+		c.Request.Body = io.NopCloser(bodyStorage)
+		c.Set(common.UpstreamRequestIdKey, "")
+
+		var newAPIError *types.NewAPIError
+		switch relayFormat {
+		case types.RelayFormatOpenAIRealtime:
+			newAPIError = relay.WssHelper(c, relayInfo)
+		case types.RelayFormatClaude:
+			newAPIError = relay.ClaudeHelper(c, relayInfo)
+		case types.RelayFormatGemini:
+			newAPIError = geminiRelayHandler(c, relayInfo)
+		default:
+			newAPIError = relayHandler(c, relayInfo)
+		}
+		if !shouldRequeueOnUpstreamRateLimit(c, relayInfo, channel, newAPIError, deadline) {
+			return newAPIError
+		}
+		logger.LogInfo(c, fmt.Sprintf("channel #%d returned 429; queued for its next requests-per-minute slot", channel.Id))
+		if setupErr := middleware.SetupContextForSelectedChannel(c, channel, relayInfo.OriginModelName); setupErr != nil {
+			return setupErr
+		}
+	}
+}
+
+func shouldRequeueOnUpstreamRateLimit(c *gin.Context, relayInfo *relaycommon.RelayInfo, channel *model.Channel, err *types.NewAPIError, deadline time.Time) bool {
+	if err == nil || model.ChannelRPMLimit(channel.Id) <= 0 {
+		return false
+	}
+	if err.UpstreamStatusCode != http.StatusTooManyRequests && err.StatusCode != http.StatusTooManyRequests {
+		return false
+	}
+	if relayInfo.SendResponseCount > 0 || c.Writer.Written() {
+		return false
+	}
+	return c.Request.Context().Err() == nil && time.Now().Before(deadline)
+}
+
+func isTerminalBodyError(err *types.NewAPIError) bool {
+	return err != nil && errors.Is(err.Err, errRequestBodyUnavailable)
 }

@@ -4627,6 +4627,7 @@
     "Request headers must be a JSON object with string values.": "Request headers must be a JSON object with string values.",
     "Request ID": "Request ID",
     "Request Limits": "Request Limits",
+    "RPM limit": "RPM limit",
     "Requests per minute limit": "Requests per minute limit",
     "Request Model": "Request Model",
     "Request Model Name": "Request Model Name",

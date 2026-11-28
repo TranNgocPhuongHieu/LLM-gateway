@@ -39,7 +39,8 @@ import {
   testAllChannels,
 } from '../api'
 import { CHANNEL_STATUS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
-import type { ChannelTestResponse, CopyChannelParams } from '../types'
+import type { Channel, ChannelTestResponse, CopyChannelParams } from '../types'
+import { parseChannelOtherSettings } from './channel-utils'
 
 // ============================================================================
 // Query Keys
@@ -221,6 +222,45 @@ export async function handleUpdateChannelField(
       )
       queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
       onSuccess?.()
+    } else {
+      handleServerError(response, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
+    }
+  } catch (error) {
+    handleServerError(error, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
+  }
+}
+
+/**
+ * Set a channel's requests-per-minute limit (0 = no limit), keeping the rest of
+ * its other settings unchanged.
+ */
+export async function handleUpdateChannelRPMLimit(
+  channel: Pick<Channel, 'id' | 'settings'>,
+  value: number,
+  queryClient?: QueryClient
+): Promise<void> {
+  if (typeof channel.settings !== 'string') {
+    // Without the current settings a write would drop them; refuse instead.
+    toast.error(i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
+    return
+  }
+  const settings = parseChannelOtherSettings(channel.settings) as Record<string, unknown>
+  const limit = Math.max(0, Math.floor(value))
+  if (limit > 0) {
+    settings.rpm_limit = limit
+  } else {
+    delete settings.rpm_limit
+  }
+  try {
+    const response = await updateChannel(channel.id, { settings: JSON.stringify(settings) })
+    if (response.success) {
+      toast.success(
+        i18next.t('{{field}} updated to {{value}}', {
+          field: i18next.t('Requests per minute limit'),
+          value: limit,
+        })
+      )
+      queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
     } else {
       handleServerError(response, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
     }

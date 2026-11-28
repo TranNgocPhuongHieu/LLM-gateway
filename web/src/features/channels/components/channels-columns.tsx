@@ -56,7 +56,9 @@ import {
   parseGroupsList,
   parseChannelSettings,
   handleUpdateChannelField,
+  handleUpdateChannelRPMLimit,
   handleUpdateTagField,
+  parseChannelOtherSettings,
   createChannelFieldUpdateScheduler,
   isTagAggregateRow,
   type TagRow,
@@ -271,6 +273,40 @@ function TagWeightCell({ channel }: { channel: TagRow }) {
         }}
       />
     </>
+  );
+}
+
+/**
+ * Requests-per-minute limit cell with inline editing (0 = no limit)
+ */
+function RPMLimitCell({ channel }: { channel: Channel }) {
+  if (isTagAggregateRow(channel)) {
+    return <span className="text-muted-foreground text-xs">-</span>;
+  }
+  return <ChannelRPMLimitInput channel={channel} />;
+}
+
+function ChannelRPMLimitInput({ channel }: { channel: Channel }) {
+  const queryClient = useQueryClient();
+  const value =
+    (parseChannelOtherSettings(channel.settings) as { rpm_limit?: number }).rpm_limit ?? 0;
+  const fieldUpdateScheduler = useMemo(
+    () =>
+      createChannelFieldUpdateScheduler((nextValue) => {
+        void handleUpdateChannelRPMLimit(channel, nextValue, queryClient);
+      }),
+    [channel, queryClient],
+  );
+
+  useEffect(() => () => fieldUpdateScheduler.flush(), [fieldUpdateScheduler]);
+
+  return (
+    <NumericSpinnerInput
+      value={value}
+      onChange={fieldUpdateScheduler.schedule}
+      onCommit={fieldUpdateScheduler.flush}
+      min={0}
+    />
   );
 }
 
@@ -821,6 +857,16 @@ export function useChannelsColumns(
         header: t("Weight"),
         meta: { mobileHidden: true },
         cell: ({ row }) => <WeightCell channel={row.original} />,
+        size: 90,
+        enableSorting: false,
+      },
+
+      // Requests-per-minute limit column
+      {
+        id: "rpm_limit",
+        header: t("RPM limit"),
+        meta: { mobileHidden: true },
+        cell: ({ row }) => <RPMLimitCell channel={row.original} />,
         size: 90,
         enableSorting: false,
       },

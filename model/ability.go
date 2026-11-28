@@ -133,11 +133,6 @@ func GetChannel(
 		})
 		abilities = filterAbilitiesByHostAttemptLimit(abilities, excludedChannelIDs)
 	}
-	if open := lo.Filter(abilities, func(ability Ability, _ int) bool {
-		return ChannelHasRPMCapacity(ability.ChannelId)
-	}); len(open) > 0 {
-		abilities = open
-	}
 	if len(abilities) > 0 {
 		priorities := make([]int64, 0)
 		seen := make(map[int64]bool)

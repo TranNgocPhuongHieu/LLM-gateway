@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -8,8 +10,8 @@ import (
 // Per-channel request caps come from the channel's other settings
 // (rpm_limit). Some upstreams count rejected requests toward their own
 // sliding-window limit, so sending past it starves the channel; requests over
-// the cap go to the next eligible channel instead.
-const channelRPMWindow = time.Minute
+// the cap wait for a free slot instead of being sent.
+var channelRPMWindow = time.Minute
 
 var (
 	channelRPMMu     sync.Mutex
@@ -54,43 +56,56 @@ func pruneChannelRPMUses(channelID int, now time.Time) []time.Time {
 	return uses
 }
 
-// ChannelHasRPMCapacity reports whether the channel can take another request
-// within its configured per-minute cap. Channels without a cap always can.
-func ChannelHasRPMCapacity(channelID int) bool {
+// ErrChannelRPMWaitTimeout is returned when a request waited the maximum time
+// for a slot on a capped channel.
+var ErrChannelRPMWaitTimeout = errors.New("timed out waiting for the channel's requests-per-minute limit")
+
+// ChannelRPMLimit returns the channel's requests-per-minute cap, 0 if none.
+func ChannelRPMLimit(channelID int) int {
 	channelRPMMu.Lock()
 	defer channelRPMMu.Unlock()
-	limit := channelRPMLimits[channelID]
-	if limit <= 0 {
-		return true
-	}
-	return len(pruneChannelRPMUses(channelID, channelRPMNow())) < limit
+	return channelRPMLimits[channelID]
 }
 
-// RecordChannelRPMUse counts one request sent to the channel.
-func RecordChannelRPMUse(channelID int) {
-	channelRPMMu.Lock()
-	defer channelRPMMu.Unlock()
-	if channelRPMLimits[channelID] <= 0 {
-		return
-	}
-	now := channelRPMNow()
-	channelRPMUses[channelID] = append(pruneChannelRPMUses(channelID, now), now)
-}
+// WaitChannelRPMSlot blocks until the channel has room under its cap, then
+// counts the request. Requests over the cap queue here instead of failing.
+// It returns ctx.Err() if the client goes away and ErrChannelRPMWaitTimeout
+// once deadline passes. Channels without a cap return immediately.
+func WaitChannelRPMSlot(ctx context.Context, channelID int, deadline time.Time) error {
+	for {
+		channelRPMMu.Lock()
+		limit := channelRPMLimits[channelID]
+		if limit <= 0 {
+			channelRPMMu.Unlock()
+			return nil
+		}
+		now := channelRPMNow()
+		uses := pruneChannelRPMUses(channelID, now)
+		if len(uses) < limit {
+			channelRPMUses[channelID] = append(uses, now)
+			channelRPMMu.Unlock()
+			return nil
+		}
+		// The oldest use leaves the window first; a later caller may still take
+		// the slot, in which case this one loops and waits again.
+		wake := uses[0].Add(channelRPMWindow).Sub(now)
+		channelRPMMu.Unlock()
 
-// filterChannelsByRPMLimit removes channels at their cap. When every candidate
-// is capped it keeps the list unchanged, so the upstream still decides.
-func filterChannelsByRPMLimit(ids []int) []int {
-	if len(ids) == 0 {
-		return ids
-	}
-	open := make([]int, 0, len(ids))
-	for _, id := range ids {
-		if ChannelHasRPMCapacity(id) {
-			open = append(open, id)
+		if !now.Before(deadline) {
+			return ErrChannelRPMWaitTimeout
+		}
+		if untilDeadline := deadline.Sub(now); wake > untilDeadline {
+			wake = untilDeadline
+		}
+		if wake < 10*time.Millisecond {
+			wake = 10 * time.Millisecond
+		}
+		timer := time.NewTimer(wake)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
 		}
 	}
-	if len(open) == 0 {
-		return ids
-	}
-	return open
 }

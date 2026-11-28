@@ -4732,6 +4732,7 @@
     "Request headers must be a JSON object with string values.": "Tiêu đề yêu cầu phải là đối tượng JSON có giá trị chuỗi.",
     "Request ID": "ID yêu cầu",
     "Request Limits": "Hạn mức yêu cầu",
+    "RPM limit": "Giới hạn RPM",
     "Requests per minute limit": "Giới hạn request mỗi phút",
     "Request Model": "Mô hình yêu cầu",
     "Request Model Name": "Tên mô hình trong yêu cầu",

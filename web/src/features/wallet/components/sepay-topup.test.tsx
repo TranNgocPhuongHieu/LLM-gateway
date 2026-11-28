@@ -31,11 +31,11 @@ describe("inline SePay bank QR top-up", () => {
     expect(validSepayAmount(999)).toBe(false);
     expect(validSepayAmount(1500)).toBe(false);
     expect(sepayBonusPercent(99000)).toBe(0);
-    expect(sepayBonusPercent(100000)).toBe(5);
-    expect(sepayBonusPercent(150000)).toBe(5);
-    expect(sepayBonusPercent(200000)).toBe(7.5);
-    expect(sepayBonusPercent(500000)).toBe(10);
-    expect(sepayBonusPercent(1000000)).toBe(15);
+    expect(sepayBonusPercent(100000)).toBe(2.5);
+    expect(sepayBonusPercent(150000)).toBe(2.5);
+    expect(sepayBonusPercent(200000)).toBe(3.75);
+    expect(sepayBonusPercent(500000)).toBe(5);
+    expect(sepayBonusPercent(1000000)).toBe(7.5);
   });
   it("renders the new two-panel wallet layout", async () => {
     mocks.get.mockResolvedValue({
@@ -47,7 +47,7 @@ describe("inline SePay bank QR top-up", () => {
     expect(screen.getByLabelText("Hoặc nhập số tiền khác (VND)")).toBeTruthy();
     expect(screen.getAllByText("100.000 VND").length).toBeGreaterThan(0);
   });
-  it("labels only bonus presets, in credits, with the halved tiers", async () => {
+  it("labels only bonus presets, in credits, with the current tiers", async () => {
     mocks.get.mockResolvedValue({
       data: { success: true, data: { enabled: true, bank_enabled: true } },
     });
@@ -56,10 +56,10 @@ describe("inline SePay bank QR top-up", () => {
     const preset = (label: string) =>
       screen.getByRole("button", { name: new RegExp(`(^|[^0-9.])${label} VND`) }).textContent;
     expect(preset("10\\.000")).toBe("10.000 VND");
-    expect(preset("100\\.000")).toBe("Phổ biến100.000 VND+5 credit thưởng");
-    expect(preset("200\\.000")).toBe("200.000 VND+15 credit thưởng");
-    expect(preset("500\\.000")).toBe("500.000 VND+50 credit thưởng");
-    expect(preset("1\\.000\\.000")).toBe("1.000.000 VND+150 credit thưởng");
+    expect(preset("100\\.000")).toBe("Phổ biến100.000 VND+2 credit thưởng");
+    expect(preset("200\\.000")).toBe("200.000 VND+7 credit thưởng");
+    expect(preset("500\\.000")).toBe("500.000 VND+25 credit thưởng");
+    expect(preset("1\\.000\\.000")).toBe("1.000.000 VND+75 credit thưởng");
     expect(screen.queryByText("Không có thưởng")).toBeNull();
   });
   it("defaults to 100k, formats typed amounts and hints the next tier", async () => {
@@ -70,14 +70,14 @@ describe("inline SePay bank QR top-up", () => {
     await screen.findByRole("button", { name: "Tạo mã QR" });
     const input = screen.getByLabelText("Hoặc nhập số tiền khác (VND)") as HTMLInputElement;
     expect(input.value).toBe("100.000");
-    expect(screen.getByTestId("receive-total").textContent).toBe("105 credit");
-    expect(screen.getByTestId("receive-breakdown").textContent).toBe("100 + 5 thưởng (+5%)");
+    expect(screen.getByTestId("receive-total").textContent).toBe("102 credit");
+    expect(screen.getByTestId("receive-breakdown").textContent).toBe("100 + 2 thưởng (+2,5%)");
     expect(screen.getByTestId("next-tier-hint").textContent).toBe(
-      "Nạp thêm 100.000 VND để được thưởng 7,5% (+15 credit).",
+      "Nạp thêm 100.000 VND để được thưởng 3,75% (+7 credit).",
     );
     fireEvent.change(input, { target: { value: "150.0a00" } });
     expect(input.value).toBe("150.000");
-    expect(screen.getByTestId("receive-total").textContent).toBe("157 credit");
+    expect(screen.getByTestId("receive-total").textContent).toBe("153 credit");
     fireEvent.change(input, { target: { value: "50000" } });
     expect(screen.getByTestId("receive-total").textContent).toBe("50 credit");
     expect(screen.getByTestId("next-tier-hint").textContent).toContain("Nạp thêm 50.000 VND");

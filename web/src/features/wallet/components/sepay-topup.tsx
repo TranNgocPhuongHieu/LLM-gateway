@@ -16,16 +16,16 @@ export const validSepayAmount = (amount: number) =>
   amount >= 10_000 &&
   amount <= 1_000_000 &&
   amount % 1000 === 0;
-// Mirrors model.SepayBonusPermille (server is authoritative).
+// Mirrors model.SepayBonusBasisPoints (server is authoritative).
 export const sepayBonusPercent = (amount: number) =>
   amount >= 1_000_000
-    ? 15
+    ? 7.5
     : amount >= 500_000
-      ? 10
+      ? 5
       : amount >= 200_000
-        ? 7.5
+        ? 3.75
         : amount >= 100_000
-          ? 5
+          ? 2.5
           : 0;
 const SEPAY_TIERS = [100_000, 200_000, 500_000, 1_000_000].map((min) => ({
   min,
@@ -311,8 +311,8 @@ export function SepayTopup({
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">
           {s(
-            "Nạp tối thiểu 10.000 VND. Mốc 100k/200k/500k/1 triệu được cộng lần lượt 5%/7,5%/10%/15%.",
-            "Minimum top-up is VND 10,000. The 100k/200k/500k/1m tiers receive 5%/7.5%/10%/15% bonus.",
+            "Nạp tối thiểu 10.000 VND. Mốc 100k/200k/500k/1 triệu được cộng lần lượt 2,5%/3,75%/5%/7,5%.",
+            "Minimum top-up is VND 10,000. The 100k/200k/500k/1m tiers receive 2.5%/3.75%/5%/7.5% bonus.",
           )}
         </p>
         <PresetGrid

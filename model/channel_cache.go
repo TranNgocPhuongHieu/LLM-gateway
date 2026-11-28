@@ -218,6 +218,7 @@ func GetRandomSatisfiedChannel(
 		}
 		channels = filterChannelsByHostAttemptLimit(untried, excludedChannelIDs)
 	}
+	channels = filterChannelsByRPMLimit(channels)
 
 	if len(channels) == 0 {
 		return nil, nil

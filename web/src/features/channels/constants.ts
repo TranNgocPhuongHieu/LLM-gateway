@@ -348,6 +348,8 @@ export const FIELD_DESCRIPTIONS = {
     "For this channel, map the model name in client requests to the model name sent upstream.",
   PRIORITY: "Higher priority channels are selected first",
   WEIGHT: "Used for load balancing. Higher weight = more requests",
+  RPM_LIMIT:
+    "Maximum requests sent to this channel per rolling minute. Requests over the limit go to the next channel. 0 = no limit",
   TEST_MODEL: "Model to use when testing channel connectivity",
   AUTO_BAN: "Automatically disable channel on repeated failures",
   STATUS_CODE_MAPPING: "Map response status codes (JSON format)",

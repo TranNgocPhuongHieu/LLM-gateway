@@ -1,56 +1,40 @@
 package model
 
 import (
-	"strconv"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
 )
 
-// RELAY_CHANNEL_RPM_LIMITS caps how many requests per rolling minute the
-// gateway sends to a channel, e.g. "25:30". Some upstreams count rejected
-// requests toward their own sliding-window limit, so sending past it starves
-// the channel; skipped requests go to the next eligible channel instead.
-const channelRPMLimitsEnv = "RELAY_CHANNEL_RPM_LIMITS"
-
+// Per-channel request caps come from the channel's other settings
+// (rpm_limit). Some upstreams count rejected requests toward their own
+// sliding-window limit, so sending past it starves the channel; requests over
+// the cap go to the next eligible channel instead.
 const channelRPMWindow = time.Minute
 
 var (
-	channelRPMLimitsOnce sync.Once
-	channelRPMLimits     map[int]int
-
-	channelRPMMu   sync.Mutex
-	channelRPMUses = map[int][]time.Time{}
+	channelRPMMu     sync.Mutex
+	channelRPMLimits = map[int]int{}
+	channelRPMUses   = map[int][]time.Time{}
 
 	channelRPMNow = time.Now
 )
 
-func parseChannelRPMLimits(raw string) map[int]int {
-	limits := map[int]int{}
-	for _, entry := range strings.Split(raw, ",") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		idText, limitText, ok := strings.Cut(entry, ":")
-		id, idErr := strconv.Atoi(strings.TrimSpace(idText))
-		limit, limitErr := strconv.Atoi(strings.TrimSpace(limitText))
-		if !ok || idErr != nil || limitErr != nil || id <= 0 || limit <= 0 {
-			common.SysError("ignoring invalid " + channelRPMLimitsEnv + " entry: " + entry)
-			continue
-		}
-		limits[id] = limit
-	}
-	return limits
+// setChannelRPMLimits replaces all caps after a full channel cache refresh.
+func setChannelRPMLimits(limits map[int]int) {
+	channelRPMMu.Lock()
+	defer channelRPMMu.Unlock()
+	channelRPMLimits = limits
 }
 
-func getChannelRPMLimit(channelID int) int {
-	channelRPMLimitsOnce.Do(func() {
-		channelRPMLimits = parseChannelRPMLimits(common.GetEnvOrDefaultString(channelRPMLimitsEnv, ""))
-	})
-	return channelRPMLimits[channelID]
+// setChannelRPMLimit updates one channel's cap; limit <= 0 removes it.
+func setChannelRPMLimit(channelID int, limit int) {
+	channelRPMMu.Lock()
+	defer channelRPMMu.Unlock()
+	if limit > 0 {
+		channelRPMLimits[channelID] = limit
+	} else {
+		delete(channelRPMLimits, channelID)
+	}
 }
 
 // pruneChannelRPMUses drops uses older than the window. Caller holds channelRPMMu.
@@ -73,22 +57,22 @@ func pruneChannelRPMUses(channelID int, now time.Time) []time.Time {
 // ChannelHasRPMCapacity reports whether the channel can take another request
 // within its configured per-minute cap. Channels without a cap always can.
 func ChannelHasRPMCapacity(channelID int) bool {
-	limit := getChannelRPMLimit(channelID)
+	channelRPMMu.Lock()
+	defer channelRPMMu.Unlock()
+	limit := channelRPMLimits[channelID]
 	if limit <= 0 {
 		return true
 	}
-	channelRPMMu.Lock()
-	defer channelRPMMu.Unlock()
 	return len(pruneChannelRPMUses(channelID, channelRPMNow())) < limit
 }
 
 // RecordChannelRPMUse counts one request sent to the channel.
 func RecordChannelRPMUse(channelID int) {
-	if getChannelRPMLimit(channelID) <= 0 {
-		return
-	}
 	channelRPMMu.Lock()
 	defer channelRPMMu.Unlock()
+	if channelRPMLimits[channelID] <= 0 {
+		return
+	}
 	now := channelRPMNow()
 	channelRPMUses[channelID] = append(pruneChannelRPMUses(channelID, now), now)
 }

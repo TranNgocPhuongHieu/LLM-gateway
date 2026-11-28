@@ -2,34 +2,36 @@ package model
 
 import (
 	"slices"
-	"sync"
 	"testing"
 	"time"
 )
 
 func setChannelRPMLimitsForTest(t *testing.T, limits map[int]int, now *time.Time) {
 	t.Helper()
-	channelRPMLimitsOnce.Do(func() {})
-	oldLimits, oldNow := channelRPMLimits, channelRPMNow
 	channelRPMMu.Lock()
-	oldUses := channelRPMUses
-	channelRPMUses = map[int][]time.Time{}
-	channelRPMMu.Unlock()
-	channelRPMLimits = limits
+	oldLimits, oldUses, oldNow := channelRPMLimits, channelRPMUses, channelRPMNow
+	channelRPMLimits, channelRPMUses = limits, map[int][]time.Time{}
 	channelRPMNow = func() time.Time { return *now }
+	channelRPMMu.Unlock()
 	t.Cleanup(func() {
-		channelRPMLimits, channelRPMNow = oldLimits, oldNow
 		channelRPMMu.Lock()
-		channelRPMUses = oldUses
+		channelRPMLimits, channelRPMUses, channelRPMNow = oldLimits, oldUses, oldNow
 		channelRPMMu.Unlock()
-		channelRPMLimitsOnce = sync.Once{}
 	})
 }
 
-func TestParseChannelRPMLimits(t *testing.T) {
-	got := parseChannelRPMLimits(" 25:30, 26 : 10,bad,0:5,7:-1,8:,:3")
-	if len(got) != 2 || got[25] != 30 || got[26] != 10 {
-		t.Fatalf("parseChannelRPMLimits = %v", got)
+func TestChannelRPMLimitFromSettings(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	setChannelRPMLimitsForTest(t, map[int]int{}, &now)
+	ch := &Channel{Id: 25, OtherSettings: `{"rpm_limit":1}`}
+	setChannelRPMLimit(ch.Id, ch.GetOtherSettings().RPMLimit)
+	RecordChannelRPMUse(25)
+	if ChannelHasRPMCapacity(25) {
+		t.Fatal("rpm_limit from channel settings not applied")
+	}
+	setChannelRPMLimit(25, 0)
+	if !ChannelHasRPMCapacity(25) {
+		t.Fatal("clearing rpm_limit did not remove the cap")
 	}
 }
 

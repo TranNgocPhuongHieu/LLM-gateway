@@ -90,6 +90,9 @@ type ChannelOtherSettings struct {
 	// rejection. Empty follows the default allow policy. Accepted values:
 	// "", "allow", "safe", "strict".
 	ToolLossPolicy string `json:"tool_loss_policy,omitempty"`
+	// RPMLimit caps requests per rolling minute sent to this channel; 0 means
+	// no cap. Channels at the cap are skipped in favour of the next eligible one.
+	RPMLimit int `json:"rpm_limit,omitempty"`
 }
 
 func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {

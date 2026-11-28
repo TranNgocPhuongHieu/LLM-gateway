@@ -537,3 +537,21 @@ func TestRetryCandidatesFallbackToAlternativeHostAfterTwoFailures(t *testing.T) 
 		})
 	}
 }
+
+func TestAffinityOnlyAtTopPriority(t *testing.T) {
+	for _, cached := range []bool{true, false} {
+		setupRetryCandidates(t, cached)
+		channelSyncLock.RLock()
+		top, fallback := channelsIDM[8], channelsIDM[10]
+		channelSyncLock.RUnlock()
+		if !IsChannelAtTopPriorityForGroupModel("default", retryTestModel, top, nil) {
+			t.Errorf("cached=%v: top-priority channel 8 rejected", cached)
+		}
+		if IsChannelAtTopPriorityForGroupModel("default", retryTestModel, fallback, nil) {
+			t.Errorf("cached=%v: fallback channel 10 (priority 0) accepted as sticky target", cached)
+		}
+		if IsChannelAtTopPriorityForGroupModel("default", retryTestModel, nil, nil) {
+			t.Errorf("cached=%v: nil channel accepted", cached)
+		}
+	}
+}

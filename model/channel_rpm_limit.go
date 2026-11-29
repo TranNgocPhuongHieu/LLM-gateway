@@ -15,7 +15,7 @@ var channelRPMWindow = time.Minute
 
 // channelRPMPauseAfter429 is how long a capped channel takes no new requests
 // after the upstream answers 429.
-var channelRPMPauseAfter429 = 5 * time.Second
+var channelRPMPauseAfter429 = 15 * time.Second
 
 var (
 	channelRPMMu     sync.Mutex

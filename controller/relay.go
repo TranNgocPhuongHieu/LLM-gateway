@@ -532,21 +532,32 @@ func RelayNotFound(c *gin.Context) {
 	})
 }
 
-// channelRPMMaxWait bounds how long a request queues for a capped channel.
-const channelRPMMaxWait = 10 * time.Minute
+// channelRPMMaxWait bounds how long a request queues for a capped channel,
+// requeues included. It stays below common client time-outs (about 60 s), so
+// a request that cannot get a slot moves to the next channel instead of the
+// client giving up.
+const channelRPMMaxWait = 45 * time.Second
+
+// channelRPMMaxRequeues is how many upstream 429s a request may wait out on a
+// capped channel before it moves to the next channel. The upstream counts
+// rejected requests toward its own limit, so repeated resends keep the
+// channel saturated.
+const channelRPMMaxRequeues = 1
 
 var errRequestBodyUnavailable = errors.New("request body unavailable")
 
 // relayToChannelWithRPMQueue sends the request to channel. When the channel
 // has a requests-per-minute cap, the request first waits for a free slot, and
-// an upstream 429 puts it back in that queue instead of failing or moving to
-// another channel, as long as nothing has reached the client yet.
+// one upstream 429 puts it back in that queue, as long as nothing has reached
+// the client yet. Past channelRPMMaxWait or channelRPMMaxRequeues it returns
+// a retryable 429 so the caller falls back to the next channel.
 func relayToChannelWithRPMQueue(c *gin.Context, relayInfo *relaycommon.RelayInfo, channel *model.Channel, relayFormat types.RelayFormat) *types.NewAPIError {
 	deadline := time.Now().Add(channelRPMMaxWait)
-	for {
+	for requeues := 0; ; requeues++ {
 		if waitErr := model.WaitChannelRPMSlot(c.Request.Context(), channel.Id, deadline); waitErr != nil {
 			if errors.Is(waitErr, model.ErrChannelRPMWaitTimeout) {
-				return types.NewErrorWithStatusCode(waitErr, types.ErrorCodeGetChannelFailed, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+				logger.LogInfo(c, fmt.Sprintf("channel #%d has no requests-per-minute slot within %s; trying the next channel", channel.Id, channelRPMMaxWait))
+				return types.NewErrorWithStatusCode(waitErr, types.ErrorCodeBadResponseStatusCode, http.StatusTooManyRequests)
 			}
 			return types.NewOpenAIError(fmt.Errorf("client request canceled: %w", waitErr), types.ErrorCodeBadResponse, http.StatusRequestTimeout, types.ErrOptionWithSkipRetry())
 		}
@@ -573,7 +584,10 @@ func relayToChannelWithRPMQueue(c *gin.Context, relayInfo *relaycommon.RelayInfo
 		default:
 			newAPIError = relayHandler(c, relayInfo)
 		}
-		if !shouldRequeueOnUpstreamRateLimit(c, relayInfo, channel, newAPIError, deadline) {
+		if !shouldRequeueOnUpstreamRateLimit(c, relayInfo, channel, newAPIError, deadline, requeues) {
+			if isUpstreamRateLimit(newAPIError) {
+				model.PauseChannelAfterRateLimit(channel.Id)
+			}
 			return newAPIError
 		}
 		model.PauseChannelAfterRateLimit(channel.Id)
@@ -590,11 +604,15 @@ func relayToChannelWithRPMQueue(c *gin.Context, relayInfo *relaycommon.RelayInfo
 	}
 }
 
-func shouldRequeueOnUpstreamRateLimit(c *gin.Context, relayInfo *relaycommon.RelayInfo, channel *model.Channel, err *types.NewAPIError, deadline time.Time) bool {
-	if err == nil || model.ChannelRPMLimit(channel.Id) <= 0 {
+func isUpstreamRateLimit(err *types.NewAPIError) bool {
+	return err != nil && (err.UpstreamStatusCode == http.StatusTooManyRequests || err.StatusCode == http.StatusTooManyRequests)
+}
+
+func shouldRequeueOnUpstreamRateLimit(c *gin.Context, relayInfo *relaycommon.RelayInfo, channel *model.Channel, err *types.NewAPIError, deadline time.Time, requeues int) bool {
+	if !isUpstreamRateLimit(err) || model.ChannelRPMLimit(channel.Id) <= 0 {
 		return false
 	}
-	if err.UpstreamStatusCode != http.StatusTooManyRequests && err.StatusCode != http.StatusTooManyRequests {
+	if requeues >= channelRPMMaxRequeues {
 		return false
 	}
 	if relayInfo.SendResponseCount > 0 || c.Writer.Written() {

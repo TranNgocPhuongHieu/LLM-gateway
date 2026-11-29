@@ -43,26 +43,29 @@ func TestRequeueOnUpstream429OnlyForCappedChannels(t *testing.T) {
 	}
 	info := &relaycommon.RelayInfo{}
 
-	if !shouldRequeueOnUpstreamRateLimit(newCtx(), info, capped, rateLimited, future) {
+	if !shouldRequeueOnUpstreamRateLimit(newCtx(), info, capped, rateLimited, future, 0) {
 		t.Fatal("upstream 429 on a capped channel was not queued")
 	}
-	if shouldRequeueOnUpstreamRateLimit(newCtx(), info, uncapped, rateLimited, future) {
+	if shouldRequeueOnUpstreamRateLimit(newCtx(), info, uncapped, rateLimited, future, 0) {
 		t.Fatal("upstream 429 on an uncapped channel was queued")
 	}
-	if shouldRequeueOnUpstreamRateLimit(newCtx(), info, capped, serverErr, future) {
+	if shouldRequeueOnUpstreamRateLimit(newCtx(), info, capped, serverErr, future, 0) {
 		t.Fatal("non-429 error was queued")
 	}
-	if shouldRequeueOnUpstreamRateLimit(newCtx(), info, capped, rateLimited, time.Now().Add(-time.Second)) {
+	if shouldRequeueOnUpstreamRateLimit(newCtx(), info, capped, rateLimited, time.Now().Add(-time.Second), 0) {
 		t.Fatal("queued past the wait deadline")
 	}
-	if shouldRequeueOnUpstreamRateLimit(newCtx(), &relaycommon.RelayInfo{SendResponseCount: 1}, capped, rateLimited, future) {
+	if shouldRequeueOnUpstreamRateLimit(newCtx(), &relaycommon.RelayInfo{SendResponseCount: 1}, capped, rateLimited, future, 0) {
 		t.Fatal("queued after output already reached the client")
+	}
+	if shouldRequeueOnUpstreamRateLimit(newCtx(), info, capped, rateLimited, future, channelRPMMaxRequeues) {
+		t.Fatal("requeued past the 429 budget instead of moving to the next channel")
 	}
 	canceled := newCtx()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	canceled.Request = canceled.Request.WithContext(ctx)
-	if shouldRequeueOnUpstreamRateLimit(canceled, info, capped, rateLimited, future) {
+	if shouldRequeueOnUpstreamRateLimit(canceled, info, capped, rateLimited, future, 0) {
 		t.Fatal("queued after the client went away")
 	}
 }

@@ -4872,6 +4872,8 @@
     "Top customers": "Top khách hàng",
     "By credits used in the selected period": "Theo credit đã dùng trong khoảng đã chọn",
     "{{count}} req": "{{count}} request",
+    "{{rate}}% success": "{{rate}}% thành công",
+    "{{cancelled}} client cancelled · {{other}} other errors": "{{cancelled}} khách tự ngắt · {{other}} lỗi khác",
     "Recent requests": "Request gần nhất",
     "Grouped by cause, from the latest 5,000 errors in the selected period": "Gộp theo nguyên nhân, trong 5.000 lỗi gần nhất của khoảng đã chọn",
     "+ {{amount}} bonus granted": "+ {{amount}} thưởng đã tặng",

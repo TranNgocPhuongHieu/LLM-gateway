@@ -55,6 +55,13 @@ func seedAdminSummaryFixtures(t *testing.T, db *gorm.DB) {
 		}
 		return string(encoded)
 	}
+	cancelled := func() string {
+		encoded, err := json.Marshal(map[string]any{"request_final": true, "request_cancelled": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded)
+	}
 	logs := []Log{
 		// Signup grants: two in range, one out of range, one non-grant system log.
 		{Id: 1, UserId: 1, Type: LogTypeSystem, CreatedAt: 2000, Content: "新用户注册赠送 $0.002000"},
@@ -67,7 +74,7 @@ func seedAdminSummaryFixtures(t *testing.T, db *gorm.DB) {
 		{Id: 7, UserId: 2, Type: LogTypeConsume, CreatedAt: 3000, ModelName: "gpt-4o", Quota: 300},
 		{Id: 8, UserId: 3, Type: LogTypeConsume, CreatedAt: 9000, ModelName: "gpt-4o", Quota: 400},
 		// Error logs: one final and one intermediate retry in range, one final out of range.
-		{Id: 9, UserId: 1, Type: LogTypeError, CreatedAt: 2100, Content: "status_code=429, rate limit", Other: retry(true)},
+		{Id: 9, UserId: 1, Username: "alice", Type: LogTypeError, CreatedAt: 2100, Content: "status_code=429, rate limit", Other: cancelled()},
 		{Id: 10, UserId: 1, Type: LogTypeError, CreatedAt: 2200, Content: "status_code=503, dial tcp failed", Other: retry(false)},
 		{Id: 11, UserId: 2, Type: LogTypeError, CreatedAt: 3100, Content: "status_code=500, boom", Other: retry(true)},
 		{Id: 12, UserId: 2, Type: LogTypeError, CreatedAt: 9500, Content: "status_code=500, boom", Other: retry(true)},
@@ -234,6 +241,15 @@ func TestGetAdminSummaryUsersAndRequests(t *testing.T) {
 	if summary.Requests != wantRequests {
 		t.Fatalf("requests = %+v, want %+v", summary.Requests, wantRequests)
 	}
+	// Per user: u1 has consume 5, 6 and final error 9 (cancelled by the
+	// client); u2 has consume 7 and final error 11.
+	wantByUser := []AdminUserRequestSummary{
+		{UserID: 1, Username: "alice", Total: 3, Errors: 1, Cancelled: 1},
+		{UserID: 2, Username: "", Total: 2, Errors: 1, Cancelled: 0},
+	}
+	if !reflect.DeepEqual(summary.RequestsByUser, wantByUser) {
+		t.Fatalf("requests by user = %+v, want %+v", summary.RequestsByUser, wantByUser)
+	}
 	// Consume quota in range: ids 5-7.
 	if summary.Usage.ConsumedQuota != 600 {
 		t.Fatalf("consumed quota = %d, want 600", summary.Usage.ConsumedQuota)
@@ -277,6 +293,9 @@ func TestGetAdminSummaryExcludeInternalDropsAdminUsage(t *testing.T) {
 	}
 	if want := (AdminRequestSummary{Total: 2, Errors: 1}); summary.Requests != want {
 		t.Fatalf("requests = %+v, want %+v", summary.Requests, want)
+	}
+	if want := []AdminUserRequestSummary{{UserID: 2, Total: 2, Errors: 1}}; !reflect.DeepEqual(summary.RequestsByUser, want) {
+		t.Fatalf("requests by user = %+v, want %+v", summary.RequestsByUser, want)
 	}
 	if summary.Usage.ConsumedQuota != 300 {
 		t.Fatalf("consumed quota = %d, want 300", summary.Usage.ConsumedQuota)

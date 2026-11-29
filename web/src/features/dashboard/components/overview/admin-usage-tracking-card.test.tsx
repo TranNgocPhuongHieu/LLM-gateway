@@ -11,6 +11,7 @@ import { AdminUsageTrackingCard } from './admin-usage-tracking-card'
 
 const mocks = vi.hoisted(() => ({
   flow: vi.fn(),
+  summary: vi.fn(),
 }))
 
 const i18n = vi.hoisted(() => ({
@@ -25,9 +26,12 @@ const i18n = vi.hoisted(() => ({
 }))
 
 vi.mock('react-i18next', () => ({ useTranslation: () => i18n }))
-vi.mock('@/features/dashboard/api', () => ({ getFlowQuotaDates: mocks.flow }))
+vi.mock('@/features/dashboard/api', () => ({
+  getFlowQuotaDates: mocks.flow,
+  getAdminSummary: mocks.summary,
+}))
 vi.mock('@/stores/auth-store', () => {
-  const state = () => ({ auth: { user: { id: 1, role: 100 } } })
+  const state = () => ({ auth: { user: { id: 1, role: 100 }, session: { sid: 's' } } })
   return {
     useAuthStore: Object.assign(
       (selector: (value: ReturnType<typeof state>) => unknown) =>
@@ -64,12 +68,35 @@ beforeEach(() => {
   })
 })
 
+beforeEach(() => {
+  mocks.summary.mockResolvedValue({
+    success: true,
+    data: {
+      requests_by_user: [
+        { user_id: 7, username: 'alice', total: 200, errors: 10, cancelled: 8 },
+        { user_id: 8, username: 'bob', total: 5, errors: 0, cancelled: 0 },
+      ],
+    },
+  })
+})
+
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
 })
 
 describe('AdminUsageTrackingCard', () => {
+  it('shows each customer success rate and splits client cancels', async () => {
+    renderCard()
+
+    expect(await screen.findByText('95.0% success')).toBeTruthy()
+    expect(screen.getByText('8 client cancelled · 2 other errors')).toBeTruthy()
+    expect(screen.getByText('100.0% success')).toBeTruthy()
+    expect(mocks.summary).toHaveBeenCalledWith(
+      expect.objectContaining({ exclude_internal: true })
+    )
+  })
+
   it('ranks customers in credits, never raw quota units', async () => {
     renderCard()
 

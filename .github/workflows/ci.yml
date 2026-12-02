@@ -104,6 +104,5 @@ jobs:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Check shell syntax and Compose contract
-        run: |
-          sh -n scripts/deploy.sh
+      - name: Check shell syntax
+        run: bash -n scripts/deploy.sh

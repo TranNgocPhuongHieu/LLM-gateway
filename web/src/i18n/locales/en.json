@@ -4767,6 +4767,8 @@
     "Top customers": "Top customers",
     "By credits used in the selected period": "By credits used in the selected period",
     "{{count}} req": "{{count}} req",
+    "{{rate}}% success": "{{rate}}% success",
+    "{{cancelled}} client cancelled · {{other}} other errors": "{{cancelled}} client cancelled · {{other}} other errors",
     "Recent requests": "Recent requests",
     "Grouped by cause, from the latest 5,000 errors in the selected period": "Grouped by cause, from the latest 5,000 errors in the selected period",
     "+ {{amount}} bonus granted": "+ {{amount}} bonus granted",

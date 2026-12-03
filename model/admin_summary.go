@@ -50,6 +50,17 @@ type AdminRequestSummary struct {
 	Errors int64 `json:"errors"`
 }
 
+// AdminUserRequestSummary is one user's final request outcomes in the range.
+// Cancelled counts errors where the client closed the connection first, so
+// the Overview can tell client time-outs from upstream failures.
+type AdminUserRequestSummary struct {
+	UserID    int    `json:"user_id"`
+	Username  string `json:"username"`
+	Total     int64  `json:"total"`
+	Errors    int64  `json:"errors"`
+	Cancelled int64  `json:"cancelled"`
+}
+
 type AdminUsageSummary struct {
 	// ConsumedQuota is the quota charged on successful (consume) requests.
 	ConsumedQuota int64 `json:"consumed_quota"`
@@ -60,6 +71,8 @@ type AdminSummary struct {
 	Users    AdminUserSummary    `json:"users"`
 	Requests AdminRequestSummary `json:"requests"`
 	Usage    AdminUsageSummary   `json:"usage"`
+	// RequestsByUser splits Requests per user, using the same filters.
+	RequestsByUser []AdminUserRequestSummary `json:"requests_by_user"`
 }
 
 // GetAdminSummary aggregates platform-wide top-up, signup and request figures
@@ -90,7 +103,11 @@ func GetAdminSummary(startTimestamp int64, endTimestamp int64, excludeInternal b
 	if err != nil {
 		return nil, err
 	}
-	return &AdminSummary{Topup: topup, Users: users, Requests: requests, Usage: usage}, nil
+	requestsByUser, err := getAdminRequestsByUser(startTimestamp, endTimestamp, excludeIDs)
+	if err != nil {
+		return nil, err
+	}
+	return &AdminSummary{Topup: topup, Users: users, Requests: requests, Usage: usage, RequestsByUser: requestsByUser}, nil
 }
 
 // internalUserIDs returns the ids of admin and root accounts, soft-deleted
@@ -269,4 +286,26 @@ func getAdminRequestSummary(startTimestamp int64, endTimestamp int64, excludeIDs
 		}
 	}
 	return summary, usage, nil
+}
+
+// getAdminRequestsByUser counts the same final outcomes as
+// getAdminRequestSummary, grouped by user, ordered by total requests.
+func getAdminRequestsByUser(startTimestamp int64, endTimestamp int64, excludeIDs []int) ([]AdminUserRequestSummary, error) {
+	otherColumn := "other"
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		otherColumn = "toString(other)"
+	}
+	rows := make([]AdminUserRequestSummary, 0)
+	tx := LOG_DB.Model(&Log{}).
+		Select("user_id, MAX(username) AS username, COUNT(*) AS total, "+
+			"SUM(CASE WHEN type = ? THEN 1 ELSE 0 END) AS errors, "+
+			"SUM(CASE WHEN type = ? AND COALESCE("+otherColumn+", '') LIKE ? THEN 1 ELSE 0 END) AS cancelled",
+			LogTypeError, LogTypeError, `%"request_cancelled":true%`).
+		Where("type IN ? AND created_at >= ? AND created_at <= ?",
+			[]int{LogTypeConsume, LogTypeError}, startTimestamp, endTimestamp)
+	tx = hideIntermediateRelayErrors(excludeUserIDs(tx, excludeIDs), "")
+	if err := tx.Group("user_id").Order("total DESC").Order("user_id").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
 }

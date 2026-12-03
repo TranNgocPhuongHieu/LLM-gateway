@@ -350,4 +350,15 @@ export interface AdminSummaryData {
     // Quota charged on successful requests.
     consumed_quota: number
   }
+  // Same final outcomes as requests, per user. cancelled = the client closed
+  // the connection before the answer (client time-out).
+  requests_by_user?: AdminUserRequestStat[]
+}
+
+export interface AdminUserRequestStat {
+  user_id: number
+  username: string
+  total: number
+  errors: number
+  cancelled: number
 }

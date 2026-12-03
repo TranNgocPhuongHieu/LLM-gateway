@@ -5,10 +5,12 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { getFlowQuotaDates } from '@/features/dashboard/api'
+import type { AdminUserRequestStat } from '@/features/dashboard/types'
 import { formatQuotaWithCredit } from '@/lib/currency'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { useAdminSummary } from './admin/use-admin-overview'
 import { toUnixRange, type TimeRange } from './overview-time-range'
 
 const LIMIT_OPTIONS = [5, 10, 20] as const
@@ -57,11 +59,28 @@ export function AdminUsageTrackingCard(props: {
     meta: { errorToast: false },
   })
 
+  // Shares the Overview summary query (same key) for per-user outcomes.
+  const summary = useAdminSummary(canView ? timeRange : null, excludeInternal)
+  const outcomesByUser = useMemo(
+    () =>
+      new Map(
+        (summary.data?.requests_by_user ?? []).map((row) => [row.user_id, row])
+      ),
+    [summary.data]
+  )
+
   const chartRows = useMemo(() => {
-    const grouped = new Map<string, { quota: number; requests: number }>()
+    const grouped = new Map<
+      string,
+      { userId?: number; quota: number; requests: number }
+    >()
     for (const row of query.data ?? []) {
       const name = row.username || `#${row.user_id ?? '—'}`
-      const current = grouped.get(name) ?? { quota: 0, requests: 0 }
+      const current = grouped.get(name) ?? {
+        userId: row.user_id,
+        quota: 0,
+        requests: 0,
+      }
       current.quota += Number(row.quota ?? 0)
       current.requests += Number(row.count ?? 0)
       grouped.set(name, current)
@@ -140,6 +159,9 @@ export function AdminUsageTrackingCard(props: {
                     </span>
                   </span>
                 </div>
+                <UserOutcome
+                  stat={row.userId === undefined ? undefined : outcomesByUser.get(row.userId)}
+                />
                 <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
                   <div
                     className='bg-primary/80 h-full rounded-full'
@@ -168,5 +190,36 @@ export function AdminUsageTrackingCard(props: {
       </div>
       </details>
     </section>
+  )
+}
+
+// Success rate of the user's final requests; cancelled requests are the
+// client giving up (time-out), shown apart from upstream errors.
+function UserOutcome(props: { stat?: AdminUserRequestStat }) {
+  const { t } = useTranslation()
+  const stat = props.stat
+  if (!stat || stat.total <= 0) return null
+  const rate = ((stat.total - stat.errors) / stat.total) * 100
+  const tone =
+    rate >= 98
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : rate >= 90
+        ? 'text-amber-600 dark:text-amber-400'
+        : 'text-red-600 dark:text-red-400'
+  const other = stat.errors - stat.cancelled
+  return (
+    <div className='text-muted-foreground flex flex-wrap gap-x-2 pl-7 text-xs tabular-nums'>
+      <span className={tone}>
+        {t('{{rate}}% success', { rate: rate.toFixed(1) })}
+      </span>
+      {stat.errors > 0 && (
+        <span>
+          {t('{{cancelled}} client cancelled · {{other}} other errors', {
+            cancelled: stat.cancelled.toLocaleString(),
+            other: other.toLocaleString(),
+          })}
+        </span>
+      )}
+    </div>
   )
 }

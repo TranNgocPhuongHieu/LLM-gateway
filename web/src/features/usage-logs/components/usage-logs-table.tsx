@@ -42,7 +42,6 @@ import { parseLogOther } from '../lib/format'
 import { fetchLogsByCategory } from '../lib/utils'
 import type { LogCategory } from '../types'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
-import { TaskLogsFilterBar } from './task-logs-filter-bar'
 import { UsageLogsMobileList } from './usage-logs-mobile-card'
 import { useLogsViewScope, type LogsViewAccess } from './usage-logs-provider'
 
@@ -228,28 +227,24 @@ export function UsageLogsTable({
           />
         }
         toolbar={
-          isCommon ? (
-            <CommonLogsFilterBar
-              table={table}
-              dashboardControls={
-                dashboardControls
-                  ? {
-                      refreshInterval,
-                      onRefreshIntervalChange: setRefreshInterval,
-                      onRefresh: () => {
-                        void refetch()
-                        void queryClient.invalidateQueries({
-                          queryKey: ['usage-logs-stats'],
-                        })
-                      },
-                      isFetching,
-                    }
-                  : undefined
-              }
-            />
-          ) : (
-            <TaskLogsFilterBar table={table} logCategory={logCategory} />
-          )
+          <CommonLogsFilterBar
+            table={table}
+            dashboardControls={
+              dashboardControls
+                ? {
+                    refreshInterval,
+                    onRefreshIntervalChange: setRefreshInterval,
+                    onRefresh: () => {
+                      void refetch()
+                      void queryClient.invalidateQueries({
+                        queryKey: ['usage-logs-stats'],
+                      })
+                    },
+                    isFetching,
+                  }
+                : undefined
+            }
+          />
         }
         renderRow={(row) => {
           const logType = (row.original as Record<string, unknown>).type as

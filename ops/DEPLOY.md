@@ -8,13 +8,20 @@ defined in `../docker-compose.yml` (outside this repo):
 | `llm-gateway` | `llm-gateway` | `llm-gateway` (tag `latest`) | `127.0.0.1:3000` |
 | `postgres` | `llm-postgres` | `postgres:15` | `127.0.0.1:15434` |
 | `redis` | `llm-redis` | `redis:7-alpine` | none |
-| `router` (alias `9router`) | `llm-router` | `decolua/9router:latest` | `127.0.0.1:20128` |
 
 The host cloudflared tunnel routes `llm.trnhieu.dev` to `127.0.0.1:3000` and
 `9router.trnhieu.dev` to `127.0.0.1:20128`. Runtime files sit next to the
 Compose file: `gateway.env` (gateway environment, secret), `config/redis.conf`,
-`data/{postgres,redis,router,gateway}` and `logs/`. Backups and log retention
+`data/{postgres,redis,gateway}` and `logs/`. Backups and log retention
 are documented in `../ops/README.md`; the stack status is in `../STATUS.md`.
+
+9router is a separate Compose project, `9router`, in `~/Documents/Code/9router`
+(container `9router`, image `decolua/9router:<version>`, published on
+`127.0.0.1:20128`, data in `~/.9router`). It joins the `llm-gateway` network
+as an external network with the alias `9router`, so the gateway reaches it at
+`http://9router:20128`. Start the gateway stack first, because it creates that
+network. To upgrade 9router, change the image tag in its Compose file, then run
+`docker compose pull && docker compose up -d` in that directory.
 
 ## Before deploying
 
@@ -47,7 +54,7 @@ The script:
    during the build.
 3. Recreates only the gateway service:
    `docker compose up -d --no-deps --pull never --force-recreate --timeout 5 llm-gateway`.
-   Postgres, Redis and 9router keep running.
+   Postgres, Redis and the separate 9router project keep running.
 4. Waits for `GET /readyz` (`READY_TIMEOUT`, default 120 s). On success it
    removes the `previous` image. On failure, or when the new container stops or
    restarts, it prints the new container's last log lines, tags the previous

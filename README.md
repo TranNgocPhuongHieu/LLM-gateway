@@ -170,6 +170,7 @@ không thay thế kiểm tra nghiệp vụ API, billing hoặc dữ liệu.
   contract; cần kiểm tra cả backend, frontend và test liên quan.
 - README này mô tả source hiện tại; trạng thái deploy của từng môi trường phải
   được xác nhận riêng bằng image/container, `/readyz` và các kiểm tra sau rollout.
+- Deploy production: `scripts/deploy.sh <commit>`, xem `ops/DEPLOY.md`.
 
 ## Giấy phép
 

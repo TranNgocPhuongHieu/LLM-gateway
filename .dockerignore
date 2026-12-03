@@ -17,7 +17,6 @@ docs
 /data
 /logs
 /upload
-/.local-tests
 /.playwright-mcp
 /.cache
 /.gomodcache

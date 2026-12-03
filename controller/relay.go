@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -236,6 +237,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
+		if c.Request.Context().Err() != nil {
+			newAPIError = classifyCancelledRelayError(newAPIError, relayInfo.IsStream, relayInfo.ReceivedResponseCount, time.Since(relayInfo.StartTime))
+		}
 		relayInfo.LastError = newAPIError
 
 		// Once any response chunk has reached the client, replaying the request
@@ -491,7 +495,19 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		} else if err.GetErrorType() == types.ErrorTypeNewAPIError {
 			other.SetPublic("failure_origin", "gateway")
 		}
-		other.SetPublic("request_cancelled", c.Request.Context().Err() != nil)
+		cancelled := c.Request.Context().Err() != nil
+		other.SetPublic("request_cancelled", cancelled)
+		if cancelled {
+			cause := cancelCause(err)
+			other.SetPublic("cancel_cause", cause)
+			other.SetPublic("upstream_events", relayInfo.ReceivedResponseCount)
+			switch cause {
+			case cancelCauseClient:
+				other.SetPublic("failure_origin", "client")
+			case cancelCauseUpstreamNoResponse:
+				other.SetPublic("failure_origin", "upstream")
+			}
+		}
 		service.AppendRelayLogAdminInfo(c, relayInfo, other)
 		startTime := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
 		if startTime.IsZero() {
@@ -501,6 +517,87 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		model.RecordErrorLog(c, userId, channelError.ChannelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 	}
 
+}
+
+// A client that disconnects surfaces as a context-canceled transport or read
+// error, logged before as a gateway 408 or 500. classifyCancelledRelayError
+// rewrites it so the error log says who gave up: the client while the
+// upstream was answering, or the client after a stream received no upstream
+// event for clientGaveUpWithoutResponseAfter.
+const (
+	// statusClientClosedRequest is nginx's 499; net/http has no constant.
+	statusClientClosedRequest = 499
+	// clientGaveUpWithoutResponseAfter is how long a stream may go without an
+	// upstream event before a client cancel counts as the upstream's failure.
+	clientGaveUpWithoutResponseAfter = 60 * time.Second
+
+	errorCodeClientClosedRequest types.ErrorCode = "client_closed_request"
+	errorCodeUpstreamNoResponse  types.ErrorCode = "upstream_no_response"
+
+	// Values of the error log's cancel_cause. model/admin_summary.go counts
+	// every cancelled row whose cause does not start with "upstream_" as a
+	// client cancel.
+	cancelCauseClient             = "client"
+	cancelCauseUpstreamNoResponse = "upstream_no_response"
+	// cancelCauseUpstreamError: the attempt failed for its own reason, for
+	// example an upstream error event, while the client was also gone.
+	cancelCauseUpstreamError = "upstream_error"
+)
+
+// isClientCancellationError reports whether err only reflects the client
+// going away. The cancel sites build it with NewOpenAIError, and the request
+// sender hides its message, which both drop the wrapped context error, so
+// those gateway-made codes are matched too.
+func isClientCancellationError(err *types.NewAPIError) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	if err.UpstreamStatusCode != 0 {
+		return false
+	}
+	switch err.GetErrorCode() {
+	case types.ErrorCodeDoRequestFailed:
+		return true
+	case types.ErrorCodeBadResponse:
+		return err.StatusCode == http.StatusRequestTimeout
+	}
+	return false
+}
+
+// classifyCancelledRelayError rewrites a cancellation-derived attempt error
+// after the client has gone; any other error is returned unchanged. A
+// non-stream response only arrives whole, so a long wait there is not proof
+// of a silent upstream and stays a client cancel.
+func classifyCancelledRelayError(err *types.NewAPIError, isStream bool, upstreamEvents int, waited time.Duration) *types.NewAPIError {
+	if !isClientCancellationError(err) {
+		return err
+	}
+	seconds := int(waited.Seconds())
+	if isStream && upstreamEvents == 0 && waited >= clientGaveUpWithoutResponseAfter {
+		return types.NewErrorWithStatusCode(
+			fmt.Errorf("upstream sent no response within %ds; the client gave up", seconds),
+			errorCodeUpstreamNoResponse, http.StatusGatewayTimeout, types.ErrOptionWithSkipRetry())
+	}
+	message := fmt.Sprintf("client closed the request after %ds, before the upstream responded", seconds)
+	if upstreamEvents > 0 {
+		message = fmt.Sprintf("client closed the request after %ds while the upstream was answering (%d events received)", seconds, upstreamEvents)
+	}
+	return types.NewErrorWithStatusCode(errors.New(message), errorCodeClientClosedRequest, statusClientClosedRequest, types.ErrOptionWithSkipRetry())
+}
+
+// cancelCause names who ended a cancelled request, from the error that
+// classifyCancelledRelayError returned.
+func cancelCause(err *types.NewAPIError) string {
+	switch err.GetErrorCode() {
+	case errorCodeClientClosedRequest:
+		return cancelCauseClient
+	case errorCodeUpstreamNoResponse:
+		return cancelCauseUpstreamNoResponse
+	}
+	return cancelCauseUpstreamError
 }
 
 func RelayNotImplemented(c *gin.Context) {

@@ -863,9 +863,11 @@ func IsXPikiBaseURL(rawURL string) bool {
 // evidence stay unknown; settlement alone cannot prove a stream completed.
 func localRequestOutcome(logType int, stream bool, content, metadata string, failedAttempts int) string {
 	var info struct {
-		Final     bool  `json:"request_final"`
-		Cancelled *bool `json:"request_cancelled"`
-		Stream    *struct {
+		Final       bool   `json:"request_final"`
+		Cancelled   *bool  `json:"request_cancelled"`
+		CancelCause string `json:"cancel_cause"`
+		ErrorType   string `json:"error_type"`
+		Stream      *struct {
 			Status           string `json:"status"`
 			Reason           string `json:"end_reason"`
 			TerminalEvidence string `json:"terminal_evidence"`
@@ -879,7 +881,11 @@ func localRequestOutcome(logType int, stream bool, content, metadata string, fai
 			return "unknown"
 		}
 		lower := strings.ToLower(content)
-		if info.Cancelled != nil && *info.Cancelled || info.Cancelled == nil && (strings.Contains(lower, "cancel") || strings.Contains(lower, "abort")) {
+		// A cancelled request still failed when controller/relay.go blamed the
+		// upstream (cancel_cause "upstream_*"), or, in rows written before
+		// cancel_cause, when the upstream sent an error event (claude_error).
+		upstreamFailed := strings.HasPrefix(info.CancelCause, "upstream_") || info.CancelCause == "" && info.ErrorType == "claude_error"
+		if info.Cancelled != nil && *info.Cancelled && !upstreamFailed || info.Cancelled == nil && (strings.Contains(lower, "cancel") || strings.Contains(lower, "abort")) {
 			return "cancelled"
 		}
 		return "failed_final"

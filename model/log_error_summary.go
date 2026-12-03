@@ -22,6 +22,8 @@ const (
 	errorCategoryAuthFailed          = "auth_failed"
 	errorCategoryInvalidRequest      = "invalid_request"
 	errorCategoryServerError         = "server_error"
+	errorCategoryClientCancelled     = "client_cancelled"
+	errorCategoryUpstreamNoResponse  = "upstream_no_response"
 )
 
 type errorCategoryRule struct {
@@ -35,6 +37,15 @@ type errorCategoryRule struct {
 // middleware/*.go, middleware/distributor.go, service/violation_fee.go,
 // controller/relay.go and relaykit/types/error.go.
 var errorCategoryRules = []errorCategoryRule{
+	// controller/relay.go classifyCancelledRelayError writes these whole
+	// sentences, so they go first and no other rule's keyword can claim them.
+	{errorCategoryClientCancelled, []string{
+		"client closed the request",
+		"client request canceled", // rows written before the classification
+	}},
+	{errorCategoryUpstreamNoResponse, []string{
+		"upstream sent no response",
+	}},
 	{errorCategoryInsufficientBalance, []string{
 		"insufficient_user_quota",
 		"user quota is not enough", // service/quota.go

@@ -66,6 +66,20 @@ export function getErrorCategoryCopy(
         title: t('Invalid request'),
         hint: t('Check request parameters'),
       }
+    case 'client_cancelled':
+      return {
+        title: t('Cancelled by the client'),
+        hint: t(
+          'The app closed the connection before the answer finished; raise its timeout if that was not intended'
+        ),
+      }
+    case 'upstream_no_response':
+      return {
+        title: t('No response from the model'),
+        hint: t(
+          'The model sent nothing for over a minute, so the app gave up; retry, and contact support with the request id if it persists'
+        ),
+      }
     case 'server_error':
     default:
       return {

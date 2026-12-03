@@ -193,33 +193,42 @@ export function AdminUsageTrackingCard(props: {
   )
 }
 
-// Success rate of the user's final requests; cancelled requests are the
-// client giving up (time-out), shown apart from upstream errors.
+// Success rate of the user's final requests. Client cancels are not failures:
+// they are left out of the rate and shown apart. Errors where the upstream
+// sent nothing until the client gave up are named, the rest are other errors.
 function UserOutcome(props: { stat?: AdminUserRequestStat }) {
   const { t } = useTranslation()
   const stat = props.stat
-  if (!stat || stat.total <= 0) return null
-  const rate = ((stat.total - stat.errors) / stat.total) * 100
+  if (!stat || (stat.total <= 0 && stat.cancelled <= 0)) return null
+  const rate = stat.total > 0 ? ((stat.total - stat.errors) / stat.total) * 100 : null
   const tone =
-    rate >= 98
+    rate === null || rate >= 98
       ? 'text-emerald-600 dark:text-emerald-400'
       : rate >= 90
         ? 'text-amber-600 dark:text-amber-400'
         : 'text-red-600 dark:text-red-400'
-  const other = stat.errors - stat.cancelled
+  const noResponse = stat.no_response
+  const other = stat.errors - noResponse
+  const details: string[] = []
+  if (noResponse > 0) {
+    details.push(t('{{value}} no upstream response', { value: noResponse.toLocaleString() }))
+  }
+  if (other > 0) {
+    details.push(t('{{value}} other errors', { value: other.toLocaleString() }))
+  }
+  if (stat.cancelled > 0) {
+    details.push(
+      t('{{value}} client cancelled (not counted)', { value: stat.cancelled.toLocaleString() })
+    )
+  }
   return (
     <div className='text-muted-foreground flex flex-wrap gap-x-2 pl-7 text-xs tabular-nums'>
-      <span className={tone}>
-        {t('{{rate}}% success', { rate: rate.toFixed(1) })}
-      </span>
-      {stat.errors > 0 && (
-        <span>
-          {t('{{cancelled}} client cancelled · {{other}} other errors', {
-            cancelled: stat.cancelled.toLocaleString(),
-            other: other.toLocaleString(),
-          })}
+      {rate !== null && (
+        <span className={tone}>
+          {t('{{rate}}% success', { rate: rate.toFixed(1) })}
         </span>
       )}
+      {details.length > 0 && <span>{details.join(' · ')}</span>}
     </div>
   )
 }

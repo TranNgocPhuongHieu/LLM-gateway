@@ -342,16 +342,19 @@ export interface AdminSummaryData {
     signup_quota_granted: number
     active_users: number
   }
+  // Requests the client ended itself are not failures: they are left out of
+  // total and errors and counted in cancelled.
   requests: {
     total: number
     errors: number
+    cancelled: number
   }
   usage: {
     // Quota charged on successful requests.
     consumed_quota: number
   }
-  // Same final outcomes as requests, per user. cancelled = the client closed
-  // the connection before the answer (client time-out).
+  // Same final outcomes as requests, per user. no_response = the part of
+  // errors where the client gave up because the upstream sent nothing.
   requests_by_user?: AdminUserRequestStat[]
 }
 
@@ -361,4 +364,5 @@ export interface AdminUserRequestStat {
   total: number
   errors: number
   cancelled: number
+  no_response: number
 }

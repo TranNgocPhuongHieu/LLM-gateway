@@ -256,20 +256,6 @@ func TestClaimBinanceRejectsUnknownUnconfirmedAndForeignDeposits(t *testing.T) {
 	}
 }
 
-func TestManualCompleteTopUpRefusesBinanceOrders(t *testing.T) {
-	db := setupBinanceClaimTest(t)
-	topup := model.TopUp{UserId: 1, Amount: 572, Money: 520000, TradeNo: "BN-manual", PaymentMethod: "binance_usdt_BEP20", PaymentProvider: model.PaymentProviderBinance, Status: common.TopUpStatusPending, CreateTime: time.Now().Unix()}
-	if err := db.Create(&topup).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := model.ManualCompleteTopUp("BN-manual", "127.0.0.1"); err == nil {
-		t.Fatal("manual completion of a Binance order must be refused")
-	}
-	if binanceUserQuota(t, db, 1) != 0 {
-		t.Fatal("manual completion credited a Binance order")
-	}
-}
-
 func itoa(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)

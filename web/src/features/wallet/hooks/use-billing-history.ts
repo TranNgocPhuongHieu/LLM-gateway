@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from "i18next";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { toast } from "sonner";
 
 import { useDebounce } from "@/hooks/use-debounce";
 import { handleServerError } from "@/lib/handle-server-error";
@@ -28,7 +27,6 @@ import { useAuthStore } from "@/stores/auth-store";
 import {
   getUserBillingHistory,
   getAllBillingHistory,
-  completeOrder,
   isApiSuccess,
 } from "../api";
 import type { TopupRecord, TopupSummary } from "../types";
@@ -65,7 +63,6 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const requestIdRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [summary, setSummary] = useState<TopupSummary | null>(null);
-  const [completing, setCompleting] = useState(false);
 
   /**
    * Fetch billing history
@@ -103,34 +100,6 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
       }
     }
   }, [canManageAll, debouncedKeyword, page, pageSize]);
-
-  /**
-   * Complete a pending order (admin only)
-   */
-  const handleCompleteOrder = useCallback(
-    async (tradeNo: string) => {
-      const record = records.find((item) => item.trade_no === tradeNo);
-      if (!canManageAll || !record || record.payment_provider === "sepay")
-        return false;
-      setCompleting(true);
-      try {
-        const response = await completeOrder({ trade_no: tradeNo });
-        if (!isApiSuccess(response)) {
-          handleServerError(response, i18next.t("Failed to complete order"));
-          return false;
-        }
-        toast.success(i18next.t("Order completed successfully"));
-        await fetchBillingHistory();
-        return true;
-      } catch (error) {
-        handleServerError(error, i18next.t("Failed to complete order"));
-        return false;
-      } finally {
-        setCompleting(false);
-      }
-    },
-    [canManageAll, records, fetchBillingHistory],
-  );
 
   /**
    * Change page
@@ -171,12 +140,10 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     pageSize,
     keyword,
     loading,
-    completing,
     isAdmin: canManageAll,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
-    handleCompleteOrder,
     refresh: fetchBillingHistory,
   };
 }

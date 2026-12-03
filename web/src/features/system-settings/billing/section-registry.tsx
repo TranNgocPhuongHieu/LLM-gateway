@@ -114,10 +114,6 @@ const BILLING_SECTIONS = [
       <PaymentSettingsSection
         defaultValues={{
           Price: settings.Price,
-          MinTopUp: settings.MinTopUp,
-          PayMethods: settings.PayMethods,
-          AmountOptions: settings['payment_setting.amount_options'],
-          AmountDiscount: settings['payment_setting.amount_discount'],
         }}
         complianceDefaults={{
           confirmed: settings['payment_setting.compliance_confirmed'] ?? false,

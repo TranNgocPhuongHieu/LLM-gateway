@@ -23,24 +23,7 @@ vi.mock('../components/settings-page-context', () => ({
 vi.mock('../components/settings-section', () => ({
   SettingsSection: (props: { children: React.ReactNode }) => <div>{props.children}</div>,
 }))
-vi.mock('@/components/json-code-editor', () => ({ JsonCodeEditor: () => null }))
-vi.mock('./payment-methods-visual-editor', () => ({
-  PaymentMethodsVisualEditor: () => <div>payment-methods-editor</div>,
-}))
-vi.mock('./amount-options-visual-editor', () => ({
-  AmountOptionsVisualEditor: () => <div>amount-options-editor</div>,
-}))
-vi.mock('./amount-discount-visual-editor', () => ({
-  AmountDiscountVisualEditor: () => <div>amount-discount-editor</div>,
-}))
-
-const defaults = {
-  Price: 1,
-  MinTopUp: 2,
-  PayMethods: '[]',
-  AmountOptions: '[10,20]',
-  AmountDiscount: '{}',
-}
+const defaults = { Price: 1 }
 
 const confirmed = { confirmed: true, termsVersion: 'v1', confirmedAt: 0, confirmedBy: 0 }
 
@@ -66,14 +49,14 @@ afterEach(() => {
 })
 
 describe('PaymentSettingsSection', () => {
-  it('renders the shared General fields without a tab strip', () => {
+  it('renders only the Price field used by the public pricing page', () => {
     renderSection()
     expect(screen.getByText('General Settings')).toBeTruthy()
     expect(screen.getByLabelText('Price (local currency / USD)')).toHaveProperty('value', '1')
-    expect(screen.getByLabelText('Minimum top-up (USD)')).toHaveProperty('value', '2')
-    expect(screen.getByText('Payment methods')).toBeTruthy()
-    expect(screen.getByText('Top-up amount options')).toBeTruthy()
-    expect(screen.getByText('Amount discount')).toBeTruthy()
+    expect(screen.queryByText('Minimum top-up (USD)')).toBeNull()
+    expect(screen.queryByText('Payment methods')).toBeNull()
+    expect(screen.queryByText('Top-up amount options')).toBeNull()
+    expect(screen.queryByText('Amount discount')).toBeNull()
     expect(screen.queryByRole('tab')).toBeNull()
   })
 
@@ -119,7 +102,7 @@ describe('PaymentSettingsSection', () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1))
     expect(mutateAsync).toHaveBeenCalledWith({ key: 'Price', value: 7 })
     for (const [arg] of mutateAsync.mock.calls) {
-      expect(arg.key).not.toMatch(/Epay|Stripe|PayAddress|CustomCallbackAddress/)
+      expect(arg.key).not.toMatch(/Epay|Stripe|PayAddress|CustomCallbackAddress|MinTopUp|PayMethods|amount_/)
     }
   })
 })

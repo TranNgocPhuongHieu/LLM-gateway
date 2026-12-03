@@ -46,8 +46,9 @@ có vòng đời riêng với session cookie.
 - Giao diện người dùng hiển thị đơn vị nội bộ là **credit**; quy ước hiện tại
   của site là **1 credit = 1.000 VNĐ**. Giá model được ghi theo credit trên 1M
   token (hoặc theo đơn vị riêng đối với model không tính token).
-- Thanh toán/nạp tiền hỗ trợ Epay, Stripe và SePay. Lịch sử nạp tiền, trạng
-  thái đơn, callback và đối soát được lưu trong các model top-up/payment.
+- Nạp tiền qua SePay (QR ngân hàng) và USDT trên Binance. Lịch sử nạp tiền,
+  trạng thái đơn, callback và đối soát được lưu trong các model top-up/payment.
+  Bản ghi Epay/Stripe cũ (nếu có) vẫn đọc được nhưng không còn cổng tạo đơn mới.
 - Một số field/API và biểu thức billing cũ vẫn giữ tên quota/USD để tương thích
   dữ liệu và contract; đó không phải là cam kết rằng người dùng bị thu USD.
 

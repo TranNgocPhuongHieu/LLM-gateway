@@ -37,15 +37,8 @@ export interface AuthUser {
   quota?: number
   used_quota?: number
   request_count?: number
-  github_id?: string
-  discord_id?: string
-  oidc_id?: string
-  wechat_id?: string
-  telegram_id?: string
-  linux_do_id?: string
   language?: string
   setting?: Record<string, unknown> | string
-  stripe_customer?: string
   permissions?: UserPermissions
 }
 

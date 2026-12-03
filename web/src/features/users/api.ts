@@ -175,10 +175,6 @@ export async function getPermissionCatalog(): Promise<PermissionCatalog> {
 // ============================================================================
 
 /**
- * Get user's custom OAuth bindings (admin)
- */
-
-/**
  * Clear a user's built-in binding (admin)
  */
 export async function adminClearUserBinding(
@@ -188,7 +184,3 @@ export async function adminClearUserBinding(
   const res = await api.delete(`/api/user/${userId}/bindings/${bindingType}`);
   return res.data;
 }
-
-/**
- * Unbind custom OAuth for a user (admin)
- */

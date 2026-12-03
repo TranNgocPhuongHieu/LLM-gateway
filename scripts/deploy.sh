@@ -1,47 +1,44 @@
 #!/usr/bin/env bash
 # Build llm-gateway:current from a commit and recreate the production gateway
-# container on outbox. Usage: scripts/deploy.sh <commit>
-# Downtime is the container swap (stop + startup, about 7 s). If the new
-# container is not ready in time, the previous container and image tag are
-# restored; on success both are removed, so only one gateway image remains
-# (AGENTS.md). Running it again for the deployed commit does nothing.
+# service of the llm-gateway Compose stack on outbox.
+# Usage: scripts/deploy.sh <commit>
+# Downtime is the container swap (stop grace + startup, about 7 s). If the new
+# container is not ready in time, the previous image is tagged back and the
+# service recreated from it; on success the previous image is removed, so only
+# one gateway image remains (AGENTS.md). Running it again for the deployed
+# commit does nothing. Postgres, Redis and 9router are never touched.
 set -Eeuo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-STACK=${STACK:-$ROOT/../ha-outbox-standby-20261122}
-NAME=${NAME:-llm-standby-gateway}
+COMPOSE_FILE=${COMPOSE_FILE:-$ROOT/../docker-compose.yml}
+SERVICE=${SERVICE:-llm-gateway}
 IMAGE=${IMAGE:-llm-gateway:current}
-NETWORK=${NETWORK:-llm-standby}
 PORT=${PORT:-3000}
-ENV_FILE=${ENV_FILE:-$STACK/secrets/gateway.env}
+STOP_TIMEOUT=${STOP_TIMEOUT:-5}
 READY_TIMEOUT=${READY_TIMEOUT:-120}
 
 log() { echo "deploy: $*"; }
 fail() { echo "deploy: $*" >&2; exit 1; }
+compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
+container() { compose ps -a -q "$SERVICE"; }
 
 ref=${1:?usage: scripts/deploy.sh <commit>}
 sha=$(git -C "$ROOT" rev-parse --verify --quiet "$ref^{commit}") || fail "unknown commit: $ref"
-[ -s "$ENV_FILE" ] || fail "missing env file $ENV_FILE"
-for dir in gateway-data gateway-logs; do
-  [ -d "$STACK/$dir" ] || fail "missing $STACK/$dir"
-done
-docker container inspect "$NAME" >/dev/null 2>&1 || fail "container $NAME not found"
-! docker container inspect "$NAME-previous" >/dev/null 2>&1 || fail "$NAME-previous exists: resolve the last deploy first"
-
-# The env file is the source of truth and must match the running container.
-# Values are compared, never printed.
-live_env=$(docker container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | grep -v -e '^PATH=' -e '^$' | sort)
-file_env=$(grep -vE '^[[:space:]]*(#|$)' "$ENV_FILE" | sort)
-[ "$live_env" = "$file_env" ] || fail "env differs between $NAME and $ENV_FILE; reconcile them first"
+[ -f "$COMPOSE_FILE" ] || fail "missing $COMPOSE_FILE"
+compose config --quiet || fail "invalid $COMPOSE_FILE"
+cid=$(container)
+[ -n "$cid" ] && [ "$(docker container inspect -f '{{.State.Running}}' "$cid")" = true ] ||
+  fail "service $SERVICE is not running; start it with docker compose up -d first"
 
 # The containerd image store only keeps an image addressable through a tag, so
 # the running image is held by a transient :previous tag until this run ends.
 PREV=${IMAGE%:*}:previous
-[ "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" = "$(docker container inspect -f '{{.Image}}' "$NAME")" ] ||
-  fail "$IMAGE is not the image $NAME runs; resolve that first"
+[ "$(docker container inspect -f '{{.Config.Image}}' "$cid")" = "$IMAGE" ] &&
+  [ "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" = "$(docker container inspect -f '{{.Image}}' "$cid")" ] ||
+  fail "$SERVICE does not run the current $IMAGE; resolve that first"
 ! docker image inspect "$PREV" >/dev/null 2>&1 || fail "$PREV exists: resolve the last deploy first"
 if [ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$sha" ]; then
-  log "$NAME already runs $sha"
+  log "$SERVICE already runs $sha"
   exit 0
 fi
 
@@ -52,44 +49,37 @@ git -C "$ROOT" archive "$sha" | tar -x -C "$ctx"
 log "building $IMAGE from $sha"
 docker build --label "org.opencontainers.image.revision=$sha" -t "$IMAGE" "$ctx"
 
+recreate() {
+  compose up -d --no-deps --pull never --force-recreate --timeout "$STOP_TIMEOUT" "$SERVICE"
+}
+
 ready() {
-  local deadline=$((SECONDS + $1))
+  local deadline=$((SECONDS + $1)) id
   until curl -fs -o /dev/null --max-time 3 "http://127.0.0.1:$PORT/readyz"; do
-    [ "$(docker container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ] || return 1
+    id=$(container)
+    [ -n "$id" ] || return 1
+    [ "$(docker container inspect -f '{{.State.Running}} {{.RestartCount}}' "$id")" = "true 0" ] || return 1
     [ "$SECONDS" -lt "$deadline" ] || return 1
-    sleep 1
+    sleep 0.5
   done
 }
 
 restore() {
   trap - ERR INT TERM
-  log "restoring the previous container"
-  if docker container inspect "$NAME-previous" >/dev/null 2>&1; then
-    docker logs --tail 20 "$NAME" 2>&1 | sed 's/^/  new: /' || true
-    docker rm -f "$NAME" >/dev/null 2>&1 || true
-    docker rename "$NAME-previous" "$NAME"
-    docker update --restart unless-stopped "$NAME" >/dev/null
-  fi
-  docker start "$NAME" >/dev/null
+  log "restoring the previous image"
+  docker logs --tail 20 "$(container)" 2>&1 | sed 's/^/  new: /' || true
   docker tag "$PREV" "$IMAGE"
-  ready 120 || fail "previous container restored but not ready: check $NAME now"
-  fail "deploy of $sha failed; previous container and image restored"
+  recreate || fail "could not recreate $SERVICE from the previous image: check it now"
+  ready 120 || fail "previous image restored but $SERVICE is not ready: check it now"
+  fail "deploy of $sha failed; previous image restored"
 }
 
-log "replacing $NAME"
+log "recreating $SERVICE"
 trap restore ERR INT TERM
-docker stop -t 5 "$NAME" >/dev/null
-docker rename "$NAME" "$NAME-previous"
-docker update --restart no "$NAME-previous" >/dev/null
-if docker run -d --name "$NAME" --restart unless-stopped --network "$NETWORK" \
-    -p "127.0.0.1:$PORT:3000" --env-file "$ENV_FILE" \
-    --log-opt max-size=10m --log-opt max-file=3 \
-    -v "$STACK/gateway-data:/data" -v "$STACK/gateway-logs:/app/logs" \
-    "$IMAGE" --log-dir /app/logs >/dev/null && ready "$READY_TIMEOUT"; then
+if recreate && ready "$READY_TIMEOUT"; then
   trap - ERR INT TERM
-  docker rm "$NAME-previous" >/dev/null
   docker rmi "$PREV" >/dev/null || log "warning: previous image $PREV was not removed"
-  log "deployed $sha as $NAME"
+  log "deployed $sha as $SERVICE"
 else
   restore
 fi

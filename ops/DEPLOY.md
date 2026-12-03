@@ -1,15 +1,20 @@
 # LLM Gateway deployment
 
-Production runs on the `outbox` host as the standalone container
-`llm-standby-gateway` (image `llm-gateway:current`, Docker network
-`llm-standby`, published on `127.0.0.1:3000`) next to `llm-standby-postgres`,
-`llm-standby-redis` and `llm-standby-router`. The host cloudflared tunnel routes
-`llm.trnhieu.dev` to `127.0.0.1:3000`.
+Production runs on the `outbox` host as the Compose project `llm-gateway`,
+defined in `../docker-compose.yml` (outside this repo):
 
-Runtime files live in `../ha-outbox-standby-20261122/` (outside this repo):
-`gateway-data` (`/data`), `gateway-logs` (`/app/logs`) and the env file
-`secrets/gateway.env`. Backups and log retention are documented in
-`../ops/README.md`.
+| Service | Container | Image | Published |
+|---|---|---|---|
+| `llm-gateway` | `llm-gateway` | `llm-gateway:current` | `127.0.0.1:3000` |
+| `postgres` | `llm-postgres` | `postgres:15` | `127.0.0.1:15434` |
+| `redis` | `llm-redis` | `redis:7-alpine` | none |
+| `router` (alias `9router`) | `llm-router` | `decolua/9router:latest` | `127.0.0.1:20128` |
+
+The host cloudflared tunnel routes `llm.trnhieu.dev` to `127.0.0.1:3000` and
+`9router.trnhieu.dev` to `127.0.0.1:20128`. Runtime files sit next to the
+Compose file: `gateway.env` (gateway environment, secret), `config/redis.conf`,
+`data/{postgres,redis,router,gateway}` and `logs/`. Backups and log retention
+are documented in `../ops/README.md`; the stack status is in `../STATUS.md`.
 
 ## Before deploying
 
@@ -18,9 +23,10 @@ Runtime files live in `../ha-outbox-standby-20261122/` (outside this repo):
   Docker when the local Go toolchain is older).
 - For schema, billing or payment changes, take a fresh backup with
   `systemctl --user start llm-gateway-backup.service`. Startup runs DB
-  migrations, and restoring the previous container does not undo them.
-- Change environment only by editing `secrets/gateway.env`, then deploy. The
-  script refuses to run while that file and the running container differ.
+  migrations, and restoring the previous image does not undo them.
+- Environment changes go in `../gateway.env`. A deploy recreates the gateway
+  with the current file; to apply an env-only change without a new build, run
+  `docker compose up -d llm-gateway` from the Compose directory.
 
 ## Deploy
 
@@ -30,25 +36,26 @@ scripts/deploy.sh <commit>
 
 The script:
 
-1. Checks the env file, data directories, that `llm-gateway:current` is the
-   image the container runs, and that no `llm-standby-gateway-previous`
-   container or `llm-gateway:previous` tag is left from an earlier deploy.
-   It stops here if the running image already has the commit's revision label.
+1. Checks the Compose file, that the `llm-gateway` service is running
+   `llm-gateway:current`, and that no `llm-gateway:previous` tag is left from
+   an earlier deploy. It stops here if the running image already has the
+   commit's revision label.
 2. Tags the running image `llm-gateway:previous` for the duration of the run
    (the containerd image store cannot address an untagged image), then builds
    `llm-gateway:current` from `git archive <commit>` with the label
-   `org.opencontainers.image.revision=<commit>`.
-3. Stops the running container (5 s grace), renames it to
-   `llm-standby-gateway-previous` with restart policy `no`, and starts the new
-   one with the same network, port, env file and mounts, plus a Docker log limit
-   (`max-size=10m`, `max-file=3`).
+   `org.opencontainers.image.revision=<commit>`. Production keeps running
+   during the build.
+3. Recreates only the gateway service:
+   `docker compose up -d --no-deps --pull never --force-recreate --timeout 5 llm-gateway`.
+   Postgres, Redis and 9router keep running.
 4. Waits for `GET /readyz` (`READY_TIMEOUT`, default 120 s). On success it
-   removes the previous container and the `previous` image. On failure it
-   prints the new container's last log lines, restarts the previous container,
-   points `llm-gateway:current` back at its image and exits non-zero. The
-   `previous` tag never outlives the run.
+   removes the `previous` image. On failure, or when the new container stops or
+   restarts, it prints the new container's last log lines, tags the previous
+   image back as `llm-gateway:current`, recreates the service from it and exits
+   non-zero. The `previous` tag never outlives the run.
 
-Downtime is the stop plus startup, about 7 s.
+Downtime is the stop grace (`STOP_TIMEOUT`, default 5 s) plus startup, about
+7 s.
 
 ## Rollback and checks
 
@@ -62,7 +69,7 @@ Downtime is the stop plus startup, about 7 s.
 
 ## Rehearsal
 
-`STACK`, `NAME`, `IMAGE`, `NETWORK`, `PORT`, `ENV_FILE` and `READY_TIMEOUT` can
-be overridden to rehearse against a throwaway container. Never point a
-rehearsal at port 3000, the production names or the production stack
-directory, and remove the throwaway container and image afterwards.
+`COMPOSE_FILE`, `SERVICE`, `IMAGE`, `PORT`, `STOP_TIMEOUT` and `READY_TIMEOUT`
+can be overridden to rehearse against a throwaway Compose project. Never point
+a rehearsal at port 3000, the production Compose file or the `llm-gateway`
+image, and run `docker compose down` and remove the throwaway image afterwards.

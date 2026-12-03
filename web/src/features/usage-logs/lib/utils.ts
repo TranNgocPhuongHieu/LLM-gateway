@@ -19,14 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 /**
  * Utility functions for usage logs feature
  */
-import {
-  getAllLogs,
-  getUserLogs,
-  getAllMidjourneyLogs,
-  getUserMidjourneyLogs,
-  getAllTaskLogs,
-  getUserTaskLogs,
-} from '../api'
+import { getAllLogs, getUserLogs } from '../api'
 import {
   LOG_TYPES,
   DISPLAYABLE_LOG_TYPES,
@@ -36,8 +29,6 @@ import type {
   GetLogsParams,
   GetLogsResponse,
   FetchLogsConfig,
-  GetMidjourneyLogsParams,
-  GetTaskLogsParams,
 } from '../types'
 
 export { buildQueryParams } from './query-params'
@@ -95,21 +86,17 @@ function timestampToSeconds(ms: number): number {
 
 /**
  * Build time range parameters with default values
- * Shared logic for all log types
+ * (seconds; defaults to today when no range is set)
  */
 function buildTimeRangeParams(
-  searchParams: Record<string, unknown>,
-  useMilliseconds: boolean
+  searchParams: Record<string, unknown>
 ): { start_timestamp?: number; end_timestamp?: number } {
   const hasTimeParams = searchParams.startTime ?? searchParams.endTime
   const defaultTimeRange = !hasTimeParams ? getDefaultTimeRange() : null
 
-  const convertTimestamp = (timestamp: number) =>
-    useMilliseconds ? timestamp : timestampToSeconds(timestamp)
-
   const getTimestamp = (paramTime?: unknown, defaultTime?: Date) => {
     const time = (paramTime as number) || defaultTime?.getTime()
-    return time ? convertTimestamp(time) : undefined
+    return time ? timestampToSeconds(time) : undefined
   }
 
   return {
@@ -118,36 +105,6 @@ function buildTimeRangeParams(
       defaultTimeRange?.start
     ),
     end_timestamp: getTimestamp(searchParams.endTime, defaultTimeRange?.end),
-  }
-}
-
-/**
- * Build base parameters with time range (for drawing and task logs)
- * @param useMilliseconds - Whether to use millisecond timestamps (true for drawing logs, false for task logs)
- */
-export function buildBaseParams(config: {
-  page: number
-  pageSize: number
-  searchParams: Record<string, unknown>
-  useMilliseconds?: boolean
-}): {
-  p: number
-  page_size: number
-  channel_id?: string
-  start_timestamp?: number
-  end_timestamp?: number
-} {
-  const { page, pageSize, searchParams, useMilliseconds = false } = config
-
-  return {
-    p: page,
-    page_size: pageSize,
-    ...(searchParams.channel
-      ? {
-          channel_id: String(searchParams.channel),
-        }
-      : {}),
-    ...buildTimeRangeParams(searchParams, useMilliseconds),
   }
 }
 
@@ -199,7 +156,7 @@ export function buildApiParams(config: {
     ...(searchParams.upstreamRequestId
       ? { upstream_request_id: String(searchParams.upstreamRequestId) }
       : {}),
-    ...buildTimeRangeParams(searchParams, false),
+    ...buildTimeRangeParams(searchParams),
   }
 
   // Override with column filters if present
@@ -238,51 +195,18 @@ export function buildApiParams(config: {
 // ============================================================================
 
 /**
- * Fetch logs based on category type
+ * Fetch request logs for the current user or, for admins, all users
  */
 export async function fetchLogsByCategory(
   config: FetchLogsConfig
 ): Promise<GetLogsResponse> {
-  const { logCategory, isAdmin, page, pageSize, searchParams, columnFilters } =
-    config
-
-  if (logCategory === 'common') {
-    const params = buildApiParams({
-      page,
-      pageSize,
-      searchParams,
-      columnFilters,
-      isAdmin,
-    })
-    return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
-  }
-
-  // For drawing and task logs
-  const baseParams = buildBaseParams({
+  const { isAdmin, page, pageSize, searchParams, columnFilters } = config
+  const params = buildApiParams({
     page,
     pageSize,
     searchParams,
-    useMilliseconds: logCategory === 'drawing',
+    columnFilters,
+    isAdmin,
   })
-
-  const paramsWithFilter = {
-    ...baseParams,
-    ...(logCategory === 'drawing'
-      ? { mj_id: searchParams.filter as string | undefined }
-      : {}),
-    ...(logCategory === 'task'
-      ? { task_id: searchParams.filter as string | undefined }
-      : {}),
-  }
-
-  if (logCategory === 'drawing') {
-    return isAdmin
-      ? await getAllMidjourneyLogs(paramsWithFilter as GetMidjourneyLogsParams)
-      : await getUserMidjourneyLogs(paramsWithFilter as GetMidjourneyLogsParams)
-  }
-
-  // task logs
-  return isAdmin
-    ? await getAllTaskLogs(paramsWithFilter as GetTaskLogsParams)
-    : await getUserTaskLogs(paramsWithFilter as GetTaskLogsParams)
+  return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
 }

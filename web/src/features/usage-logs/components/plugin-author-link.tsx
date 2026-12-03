@@ -21,8 +21,20 @@ import { HugeiconsIcon } from '@hugeicons/react'
 
 import { cn } from '@/lib/utils'
 
-import { getSafePluginAuthorUrl } from '../lib/task-artifacts'
 import type { TaskPluginAuthor } from '../types'
+
+function getSafePluginAuthorUrl(
+  author?: TaskPluginAuthor
+): string | undefined {
+  if (!author?.url) return undefined
+  try {
+    const url = new URL(author.url)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined
+    return url.toString()
+  } catch {
+    return undefined
+  }
+}
 
 interface PluginAuthorLinkProps {
   author: TaskPluginAuthor

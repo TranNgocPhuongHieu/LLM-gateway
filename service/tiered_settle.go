@@ -136,6 +136,51 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 	}
 }
 
+// cacheWriteDefaultOutputShare is the share of the output price charged for a
+// cache-write token when the expression has no cache-write price (cc).
+const cacheWriteDefaultOutputShare = 0.25
+
+// cacheWriteTokenSplit returns the cache-creation tokens of usage as 5-minute
+// and 1-hour writes. A total without a TTL split counts as 5-minute writes, as
+// does any part of the total the split does not cover.
+func cacheWriteTokenSplit(usage *dto.Usage) (writes5m, writes1h int) {
+	if usage == nil {
+		return 0, 0
+	}
+	total := usage.PromptTokensDetails.CacheCreationTokensTotal()
+	split := usage.ClaudeCacheCreation5mTokens + usage.ClaudeCacheCreation1hTokens
+	if split <= 0 {
+		return max(total, 0), 0
+	}
+	return usage.ClaudeCacheCreation5mTokens + max(total-split, 0), usage.ClaudeCacheCreation1hTokens
+}
+
+// applyCacheWritePricing prices cache-creation tokens on their own. params
+// must come from usage normalized by inputOnlyCacheWriteUsage, which counts the
+// writes in P; they are moved out of P here and Len is left as is.
+//   - cc prices 5-minute writes; cc1h prices 1-hour writes, which fall back to
+//     cc when the expression has no cc1h.
+//   - Without cc, writes are charged at cacheWriteDefaultOutputShare of the
+//     output price of the matched tier, by adding that share to C.
+func applyCacheWritePricing(params *billingexpr.TokenParams, writes5m, writes1h int, usedVars map[string]bool) {
+	if params == nil || writes5m+writes1h <= 0 {
+		return
+	}
+	cc, cc1h := float64(writes5m), float64(writes1h)
+	params.P = max(params.P-cc-cc1h, 0)
+	if !usedVars["cc1h"] {
+		cc += cc1h
+		cc1h = 0
+	}
+	params.CC1h = cc1h
+	if usedVars["cc"] {
+		params.CC = cc
+		return
+	}
+	params.CC = 0
+	params.C += cc * cacheWriteDefaultOutputShare
+}
+
 func refreshTieredBillingGroup(relayInfo *relaycommon.RelayInfo) (*billingexpr.BillingSnapshot, error) {
 	if relayInfo == nil {
 		return nil, nil

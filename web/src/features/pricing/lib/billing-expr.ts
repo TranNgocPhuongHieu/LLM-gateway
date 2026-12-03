@@ -312,6 +312,31 @@ export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
   return readTimeTokenPricing(exprStr)?.tiers.map(mapTokenTier) ?? []
 }
 
+// Share of the output price charged for a cache-write token when a tier has
+// no cache-write price (service/tiered_settle.go applyCacheWritePricing).
+export const CACHE_WRITE_DEFAULT_OUTPUT_SHARE = 0.25
+
+/**
+ * Fills the cache-write price that settlement charges when the expression has
+ * none: a quarter of the tier's output price. For display only; the stored
+ * expression is unchanged.
+ */
+export function withDefaultCacheWritePrice(tiers: ParsedTier[]): ParsedTier[] {
+  return tiers.map((tier) => {
+    if (
+      tier.billingUnit === 'request' ||
+      typeof tier.outputPrice !== 'number' ||
+      tier.cacheCreatePrice !== undefined
+    ) {
+      return tier
+    }
+    return {
+      ...tier,
+      cacheCreatePrice: tier.outputPrice * CACHE_WRITE_DEFAULT_OUTPUT_SHARE,
+    }
+  })
+}
+
 /** Current-time selection is exclusively for summaries; detail and log callers retain all rows. */
 export function getCurrentTimePricingTiers(
   exprStr: string,

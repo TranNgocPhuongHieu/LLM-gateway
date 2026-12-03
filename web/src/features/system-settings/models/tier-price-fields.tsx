@@ -42,8 +42,10 @@ const PRICE_VARS = BILLING_EXTRA_VARS.map((variable) => ({
   ...variable,
   key: variable.key as VisualPrice['variable'],
 }))
+// Cache read and cache write (cc). Without a cc price, settlement charges
+// cache writes a quarter of the output price.
 const CACHE_PRICE_VARS = PRICE_VARS.filter(
-  (variable) => variable.key === 'cr'
+  (variable) => variable.key === 'cr' || variable.key === 'cc'
 )
 const MEDIA_PRICE_ORDER = ['img', 'img_cr', 'img_o', 'ai', 'ao']
 const MEDIA_PRICE_VARS = PRICE_VARS.filter(

@@ -92,6 +92,7 @@ import {
   createDefaultVisualConfig,
   evalExprLocally,
   buildEstimatorTokens,
+  exprPricedVars,
   exprUsesExtraVars,
   generateExprFromVisualConfig,
 } from '@/features/pricing/lib/tier-expr'
@@ -315,7 +316,7 @@ function RawExprEditor({ exprString, onChange }: RawExprEditorProps) {
         <AlertDescription className='space-y-1 text-xs'>
           <div>
             {t('Variables')}: <code>len</code>, <code>p</code>, <code>c</code>,{' '}
-            <code>cr</code>,{' '}
+            <code>cr</code>, <code>cc</code>, <code>cc1h</code>,{' '}
             <code>img</code>, <code>img_cr</code>, <code>img_o</code>,{' '}
             <code>ai</code>, <code>ao</code>
           </div>
@@ -746,10 +747,15 @@ function CostEstimator({ effectiveExpr, fullExpr, currency }: EstimatorProps) {
   )
 
   const tokens = useMemo(() => {
-    const values = buildEstimatorTokens(promptTokens, completionTokens, extras)
+    const values = buildEstimatorTokens(
+      promptTokens,
+      completionTokens,
+      extras,
+      exprPricedVars(effectiveExpr)
+    )
     if (lengthOverride.trim()) values.len = Number(lengthOverride)
     return values
-  }, [promptTokens, completionTokens, extras, lengthOverride])
+  }, [promptTokens, completionTokens, extras, lengthOverride, effectiveExpr])
 
   const result = useMemo(
     () =>
@@ -810,7 +816,6 @@ function CostEstimator({ effectiveExpr, fullExpr, currency }: EstimatorProps) {
       {usesExtras && (
         <div className='grid grid-cols-2 gap-3'>
           {BILLING_EXTRA_VARS.map((variable) => {
-            if (variable.key === 'cc' || variable.key === 'cc1h') return null
             // BILLING_EXTRA_VARS only contains pricing variables; they are
             // guaranteed to have a non-null `field` (the `len` condition-only
             // variable is filtered out). Narrow the type here for safety.
@@ -890,7 +895,8 @@ Input side:
 - p — input token count (for pricing). Automatically excludes sub-categories priced separately (e.g., if cr is used, cache tokens are deducted from p)
 - len — total input context length (for condition checks). Not affected by auto-exclusion; always reflects the full input length. Use in tier conditions
 - cr — cache-hit (read) token count
-- Cache creation is included in p. Do not price cc or cc1h separately; both are zero during settlement.
+- cc — cache-write (creation) token count (5-min TTL). Without a cc price, cache writes cost 1/4 of the output price
+- cc1h — cache-write token count (1-hour TTL, Claude-specific). Without a cc1h price, these writes use the cc price
 - img — image input token count
 - ai — audio input token count
 

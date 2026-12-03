@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { BILLING_CACHE_VAR_MAP } from './billing-expr'
 import { compileBillingExpression } from './billing-expression/parser'
+import { CACHE_WRITE_DEFAULT_OUTPUT_SHARE } from './billing-expr'
 import { evaluateBillingExpression } from './billing-expression/runtime'
 import type {
   BillingSimulationContext,
@@ -126,7 +127,6 @@ function buildTierBodyExpr(tier: VisualTier): string {
   parts.push(`p * ${ic}`)
   parts.push(`c * ${oc}`)
   for (const cv of BILLING_CACHE_VAR_MAP) {
-    if (cv.exprVar === 'cc' || cv.exprVar === 'cc1h') continue
     const v = Number((tier as Record<string, unknown>)[cv.field]) || 0
     if (v !== 0) parts.push(`${cv.exprVar} * ${v}`)
   }
@@ -289,7 +289,12 @@ export function evalExprLocally(
   const result = evaluateBillingExpression(exprStr, {
     ...context,
     tokens: {
-      ...buildEstimatorTokens(promptTokens, completionTokens, extraTokenValues),
+      ...buildEstimatorTokens(
+        promptTokens,
+        completionTokens,
+        extraTokenValues,
+        exprPricedVars(exprStr)
+      ),
       ...context?.tokens,
     },
   })
@@ -306,14 +311,38 @@ export function evalExprLocally(
   }
 }
 
+/** Variables the expression prices; empty when it does not compile. */
+export function exprPricedVars(exprStr: string): ReadonlySet<string> {
+  if (!exprStr) return new Set()
+  const compiled = compileBillingExpression(exprStr)
+  return compiled.status === 'ready' ? compiled.variables : new Set()
+}
+
+/**
+ * Estimator tokens, priced as settlement does (applyCacheWritePricing): 1-hour
+ * writes fall back to cc without a cc1h price, and writes without a cc price
+ * cost a quarter of the output price, added to c.
+ */
 export function buildEstimatorTokens(
   promptTokens: number,
   completionTokens: number,
-  extraTokenValues: ExtraTokenValues
+  extraTokenValues: ExtraTokenValues,
+  pricedVars: ReadonlySet<string> = new Set()
 ): Partial<Record<TokenVariable, number>> {
+  let cc = extraTokenValues.cacheCreateTokens
+  let cc1h = extraTokenValues.cacheCreate1hTokens
+  let c = completionTokens
+  if (!pricedVars.has('cc1h')) {
+    cc += cc1h
+    cc1h = 0
+  }
+  if (!pricedVars.has('cc')) {
+    c += cc * CACHE_WRITE_DEFAULT_OUTPUT_SHARE
+    cc = 0
+  }
   return {
-    p: promptTokens + extraTokenValues.cacheCreateTokens + extraTokenValues.cacheCreate1hTokens,
-    c: completionTokens,
+    p: promptTokens,
+    c,
     len:
       promptTokens +
       extraTokenValues.cacheReadTokens +
@@ -328,8 +357,8 @@ export function buildEstimatorTokens(
         extraTokenValues[field.stateKey],
       ])
     ),
-    cc: 0,
-    cc1h: 0,
+    cc,
+    cc1h,
   }
 }
 

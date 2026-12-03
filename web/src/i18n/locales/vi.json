@@ -87,6 +87,8 @@
     "Cache-read (credit / 1M)": "Đọc bộ nhớ đệm (credit / 1 triệu)",
     "Output (credit / 1M)": "Đầu ra (credit / 1 triệu)",
     "Cache-write (credit / 1M)": "Ghi bộ nhớ đệm (credit / 1 triệu)",
+    "Default {{value}}": "Mặc định {{value}}",
+    "Leave empty to charge a quarter of the output price.": "Để trống thì tính bằng 1/4 giá output.",
     "Unit: credit / 1,000,000 tokens": "Đơn vị: credit / 1.000.000 token",
     "View and adjust Selling Prices and Purchase Prices independently. Unit: credit / 1,000,000 tokens (1 credit = 1,000 VNĐ).": "Xem và điều chỉnh riêng giá bán và giá nhập. Đơn vị: credit / 1.000.000 token (1 credit = 1.000 VNĐ).",
     "No models declared in channels": "Chưa có mô hình được khai báo trong kênh",

@@ -1310,3 +1310,139 @@ func TestCacheWriteAsCacheReadUsage_RatioAndRawTokens(t *testing.T) {
 	require.Zero(t, cacheWriteTokensTotal(summary))
 	require.Equal(t, 604, rawTextTokenUsage(summary))
 }
+
+// tieredCacheWriteParams builds tiered params the way PostTextConsumeQuota
+// does: writes counted as input, then priced apart by applyCacheWritePricing.
+func tieredCacheWriteParams(usage *dto.Usage, separateInput bool, expr string) billingexpr.TokenParams {
+	usedVars := billingexpr.UsedVars(expr)
+	writes5m, writes1h := cacheWriteTokenSplit(usage)
+	params := BuildTieredTokenParams(inputOnlyCacheWriteUsage(usage, separateInput), separateInput, usedVars)
+	applyCacheWritePricing(&params, writes5m, writes1h, usedVars)
+	return params
+}
+
+func TestCacheWriteTokenSplit(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		total, fiveMinute, oneHour int
+		want5m, want1h             int
+	}{
+		{"aggregate only", 1000, 0, 0, 1000, 0},
+		{"split only", 0, 700, 300, 700, 300},
+		{"total covers more than split", 1200, 700, 300, 900, 300},
+		{"none", 0, 0, 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usage, ok := dto.NewClaudeMessagesBillingUsage(&dto.ClaudeUsage{
+				InputTokens: 4, OutputTokens: 10,
+				CacheCreationInputTokens:    tc.total,
+				ClaudeCacheCreation5mTokens: tc.fiveMinute,
+				ClaudeCacheCreation1hTokens: tc.oneHour,
+			}).CanonicalUsage()
+			require.True(t, ok)
+			got5m, got1h := cacheWriteTokenSplit(usage)
+			require.Equal(t, tc.want5m, got5m)
+			require.Equal(t, tc.want1h, got1h)
+		})
+	}
+	w5m, w1h := cacheWriteTokenSplit(nil)
+	require.Zero(t, w5m)
+	require.Zero(t, w1h)
+}
+
+func TestApplyCacheWritePricing_Anthropic(t *testing.T) {
+	const withCC = `tier("base", p * 2 + c * 10 + cr * 0.2 + cc * 2.5)`
+	const withCC1h = `tier("base", p * 2 + c * 10 + cr * 0.2 + cc * 2.5 + cc1h * 4)`
+	const withoutCC = `tier("base", p * 2 + c * 10 + cr * 0.2)`
+	usage, ok := dto.NewClaudeMessagesBillingUsage(&dto.ClaudeUsage{
+		InputTokens: 100, OutputTokens: 50, CacheReadInputTokens: 1000,
+		CacheCreationInputTokens:    800,
+		ClaudeCacheCreation5mTokens: 600,
+		ClaudeCacheCreation1hTokens: 200,
+	}).CanonicalUsage()
+	require.True(t, ok)
+	for _, tc := range []struct {
+		name     string
+		expr     string
+		wantCost float64
+		wantC    float64
+		wantCC   float64
+		wantCC1h float64
+	}{
+		// 100*2 + 50*10 + 1000*0.2 + 800*2.5 (1h writes fall back to cc)
+		{"cc prices all writes", withCC, 200 + 500 + 200 + 2000, 50, 800, 0},
+		// 600*2.5 + 200*4
+		{"cc1h prices 1h writes", withCC1h, 200 + 500 + 200 + 1500 + 800, 50, 600, 200},
+		// writes at a quarter of output: 800/4 more output tokens
+		{"no cc uses quarter of output", withoutCC, 200 + (50+200)*10 + 200, 250, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			params := tieredCacheWriteParams(usage, true, tc.expr)
+			require.EqualValues(t, 100, params.P, "writes must leave input")
+			require.EqualValues(t, 1000, params.CR, "writes must not be billed as cache reads")
+			require.EqualValues(t, 100+1000+800, params.Len, "context length keeps the writes")
+			require.InDelta(t, tc.wantC, params.C, 1e-9)
+			require.InDelta(t, tc.wantCC, params.CC, 1e-9)
+			require.InDelta(t, tc.wantCC1h, params.CC1h, 1e-9)
+			cost, _, err := billingexpr.RunExpr(tc.expr, params)
+			require.NoError(t, err)
+			require.InDelta(t, tc.wantCost, cost, 1e-6)
+		})
+	}
+}
+
+func TestApplyCacheWritePricing_Inclusive(t *testing.T) {
+	const withCC = `tier("base", p * 2 + c * 10 + cr * 0.2 + cc * 2.5)`
+	const withoutCC = `tier("base", p * 2 + c * 10 + cr * 0.2)`
+	usage := &dto.Usage{
+		PromptTokens: 2000, CompletionTokens: 40, TotalTokens: 2040,
+		PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 500, CacheWriteTokens: 300},
+	}
+	// OpenAI input already includes reads and writes: 2000 - 500 - 300 = 1200.
+	params := tieredCacheWriteParams(usage, false, withCC)
+	require.EqualValues(t, 1200, params.P)
+	require.EqualValues(t, 500, params.CR)
+	require.EqualValues(t, 300, params.CC)
+	require.EqualValues(t, 2000, params.Len)
+	params = tieredCacheWriteParams(usage, false, withoutCC)
+	require.EqualValues(t, 1200, params.P)
+	require.Zero(t, params.CC)
+	require.InDelta(t, 40+75, params.C, 1e-9)
+}
+
+func TestApplyCacheWritePricing_LongContextTier(t *testing.T) {
+	// The default share follows the output price of the matched tier.
+	const expr = `len <= 1000 ? tier("base", p * 2 + c * 10 + cr * 0.2) : tier("long_context", p * 4 + c * 20 + cr * 0.4)`
+	usage, ok := dto.NewClaudeMessagesBillingUsage(&dto.ClaudeUsage{
+		InputTokens: 100, OutputTokens: 10, CacheCreationInputTokens: 2000,
+	}).CanonicalUsage()
+	require.True(t, ok)
+	params := tieredCacheWriteParams(usage, true, expr)
+	cost, trace, err := billingexpr.RunExpr(expr, params)
+	require.NoError(t, err)
+	require.Equal(t, "long_context", trace.MatchedTier)
+	require.InDelta(t, 100*4+(10+500)*20, cost, 1e-6)
+}
+
+func TestApplyCacheWritePricing_NoWritesLeavesParams(t *testing.T) {
+	params := billingexpr.TokenParams{P: 10, C: 5, CR: 3, Len: 13}
+	applyCacheWritePricing(&params, 0, 0, map[string]bool{"cc": true})
+	require.Equal(t, billingexpr.TokenParams{P: 10, C: 5, CR: 3, Len: 13}, params)
+	applyCacheWritePricing(nil, 5, 0, nil)
+}
+
+func TestSetTieredCacheTokens(t *testing.T) {
+	summary := textQuotaSummary{IsClaudeUsageSemantic: true, PromptTokens: 100, CompletionTokens: 50, CacheTokens: 1800}
+	rawBefore := rawTextTokenUsage(summary)
+	setTieredCacheTokens(&summary, 1000, 600, 200)
+	require.Equal(t, 1000, summary.CacheTokens)
+	require.Equal(t, 800, summary.CacheCreationTokens)
+	require.Equal(t, 600, summary.CacheCreationTokens5m)
+	require.Equal(t, 200, summary.CacheCreationTokens1h)
+	require.Equal(t, rawBefore, rawTextTokenUsage(summary), "raw token usage must not change")
+
+	setTieredCacheTokens(&summary, 1000, 800, 0)
+	require.Equal(t, 800, summary.CacheCreationTokens)
+	require.Zero(t, summary.CacheCreationTokens5m)
+	require.Zero(t, summary.CacheCreationTokens1h)
+}

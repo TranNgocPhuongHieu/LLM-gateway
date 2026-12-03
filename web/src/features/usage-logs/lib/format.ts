@@ -21,6 +21,7 @@ import {
   BILLING_PRICING_VARS,
   normalizeTierLabel,
   parseTiersFromExpr,
+  withDefaultCacheWritePrice,
   splitBillingExprAndRequestRules,
   type ParsedTier,
 } from '@/features/pricing/lib/billing-expr'
@@ -363,8 +364,8 @@ export function getTieredBillingSummary(
   if (!other || other.billing_mode !== 'tiered_expr') return null
   const exprStr = decodeBillingExprB64(other.expr_b64)
   if (!exprStr) return null
-  const tiers = parseTiersFromExpr(
-    splitBillingExprAndRequestRules(exprStr).billingExpr
+  const tiers = withDefaultCacheWritePrice(
+    parseTiersFromExpr(splitBillingExprAndRequestRules(exprStr).billingExpr)
   )
   const tier = resolveMatchedTier(tiers, other.matched_tier)
   if (

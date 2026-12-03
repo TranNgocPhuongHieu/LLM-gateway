@@ -511,7 +511,8 @@ func IsRetiredFeatureOption(key string) bool {
 		}
 	}
 	switch key {
-	case "QuotaForInviter", "QuotaForInvitee", "general_setting.docs_link", "GitHubOAuthEnabled", "GitHubClientId", "GitHubClientSecret", "LinuxDOOAuthEnabled", "LinuxDOClientId", "LinuxDOClientSecret", "LinuxDOMinimumTrustLevel", "WeChatAuthEnabled", "WeChatServerAddress", "WeChatServerToken", "WeChatAccountQRCodeImageURL", "TelegramOAuthEnabled", "TelegramBotToken", "TelegramBotName", "DrawingEnabled", "TaskEnabled", "TaskPublicAddress", "TaskPluginEnabled", "TaskPluginMarketplaceSources", "TaskPluginDisabledFactoryKeys":
+	case "QuotaForInviter", "QuotaForInvitee", "general_setting.docs_link", "GitHubOAuthEnabled", "GitHubClientId", "GitHubClientSecret", "LinuxDOOAuthEnabled", "LinuxDOClientId", "LinuxDOClientSecret", "LinuxDOMinimumTrustLevel", "WeChatAuthEnabled", "WeChatServerAddress", "WeChatServerToken", "WeChatAccountQRCodeImageURL", "TelegramOAuthEnabled", "TelegramBotToken", "TelegramBotName", "DrawingEnabled", "TaskEnabled", "TaskPublicAddress", "TaskPluginEnabled", "TaskPluginMarketplaceSources", "TaskPluginDisabledFactoryKeys",
+		"PayAddress", "EpayId", "EpayKey", "MinTopUp", "PayMethods", "WaffoPayMethods", "StripeApiSecret", "StripeWebhookSecret", "StripePriceId", "StripeUnitPrice", "StripeMinTopUp", "StripePromotionCodesEnabled", "payment_setting.amount_options", "payment_setting.amount_discount":
 		return true
 	}
 	return false

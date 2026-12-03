@@ -125,7 +125,7 @@ describe("wallet cleanup preserves supported payment paths", () => {
     expect(screen.getByText('100.000 VND')).toBeTruthy();
     expect(screen.getByText('100 credit')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reconcile Payment' })).toBeNull();
-    expect(mocks.history).toHaveBeenCalledWith({ refreshKey: 3 });
+    expect(mocks.history).toHaveBeenCalledWith({ refreshKey: 3, scope: 'self' });
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(refresh).toHaveBeenCalledTimes(1);
     cleanup();

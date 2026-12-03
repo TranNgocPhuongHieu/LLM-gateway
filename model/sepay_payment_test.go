@@ -318,6 +318,101 @@ func TestCancelSepayPaymentClosesPendingOrder(t *testing.T) {
 	}
 }
 
+func TestAdminCancelSepayPayment(t *testing.T) {
+	sepayTestDB(t, "")
+	cfg, pending := sepayFixture(t, "admin-cancel-pending")
+	cfg.BankCode, cfg.BankAccount, cfg.BankHolder, cfg.WebhookSecret = "TPBANK", "123", "TEST", "test-bank-webhook-secret"
+	if err := SaveSepayConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	state := func(p *SepayPayment) (string, string, string) {
+		t.Helper()
+		stored, err := GetSepayPayment(p.OrderInvoiceNumber)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var topup TopUp
+		if err := DB.First(&topup, p.TopUpID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return stored.VerificationStatus, stored.VerificationReason, topup.Status
+	}
+
+	if err := AdminCancelSepayPayment(pending.OrderInvoiceNumber); err != nil {
+		t.Fatal(err)
+	}
+	if status, reason, topup := state(pending); status != SepayVerificationVoided || reason != SepayAdminCancelReason || topup != common.TopUpStatusExpired {
+		t.Fatalf("pending order: %s %q topup=%s", status, reason, topup)
+	}
+	if err := AdminCancelSepayPayment(pending.OrderInvoiceNumber); err != nil {
+		t.Fatalf("cancel should be idempotent: %v", err)
+	}
+
+	// An expired bank QR stops offering manual confirmation once cancelled.
+	expired, err := CreateSepayBankPayment(1, "admin-cancel-expired", 100000, 26000, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Model(expired).Update("created_at", time.Now().Add(-time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ExpireSepayPaymentIfNeeded(expired.OrderInvoiceNumber); err != nil {
+		t.Fatal(err)
+	}
+	if err := AdminCancelSepayPayment(expired.OrderInvoiceNumber); err != nil {
+		t.Fatal(err)
+	}
+	if status, reason, topup := state(expired); status != SepayVerificationVoided || reason != SepayAdminCancelReason || topup != common.TopUpStatusExpired {
+		t.Fatalf("expired order: %s %q topup=%s", status, reason, topup)
+	}
+	if _, err := ConfirmSepayBankPayment(expired.OrderInvoiceNumber, "321", "received payment", ""); err == nil {
+		t.Fatal("cancelled order was confirmed")
+	}
+
+	// The owner's cancellation is kept as it is.
+	ownerCancelled, err := CreateSepayBankPayment(1, "admin-cancel-owner", 100000, 26000, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CancelSepayPayment(ownerCancelled.OrderInvoiceNumber, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := AdminCancelSepayPayment(ownerCancelled.OrderInvoiceNumber); err != nil {
+		t.Fatal(err)
+	}
+	if _, reason, _ := state(ownerCancelled); reason != "cancelled by user" {
+		t.Fatalf("owner cancellation overwritten: %q", reason)
+	}
+
+	// Orders that carry money are refused.
+	review, err := CreateSepayBankPayment(1, "admin-cancel-review", 100000, 26000, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkSepayReview(review.OrderInvoiceNumber, "amount mismatch", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := AdminCancelSepayPayment(review.OrderInvoiceNumber); !errors.Is(err, ErrTopUpStatusInvalid) {
+		t.Fatalf("review order: %v", err)
+	}
+	reported, err := CreateSepayBankPayment(1, "admin-cancel-reported", 100000, 26000, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Model(reported).Update("ipn_received_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := AdminCancelSepayPayment(reported.OrderInvoiceNumber); !errors.Is(err, ErrTopUpStatusInvalid) {
+		t.Fatalf("order with a bank report: %v", err)
+	}
+	if status, _, topup := state(reported); status != SepayVerificationPending || topup != common.TopUpStatusPending {
+		t.Fatalf("refused cancel changed the order: %s topup=%s", status, topup)
+	}
+	if err := AdminCancelSepayPayment("missing-order"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("missing order: %v", err)
+	}
+}
+
 func TestSepayPostgresConcurrentSettlement(t *testing.T) {
 	dsn := os.Getenv("SEPAY_TEST_POSTGRES_DSN")
 	if dsn == "" {

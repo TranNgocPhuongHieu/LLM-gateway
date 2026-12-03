@@ -8,6 +8,7 @@ import {
   loadTopupPage,
   localDayBounds,
   needsReview,
+  canCancelOrder,
   canConfirmBank,
   statusKey,
 } from "./topup-management-table";
@@ -330,6 +331,57 @@ describe("top-up management presentation", () => {
       expect(mocks.post).toHaveBeenCalledWith("/api/user/binance/deposits/42/assign", { user_id: 60, reason: "customer forgot the ID" }),
     );
     client.clear();
+  });
+
+  it("cancels an unclaimed USDT deposit after confirmation", async () => {
+    mocks.getAll.mockImplementation(serve([], zeroSummary));
+    mocks.get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/api/user/binance/deposits"
+          ? { data: { success: true, data: [{ id: 1, network: "BEP20", amount_usdt: "30.000000", tx_id: "0x9b1d", insert_time: "2026-11-18T08:29:30Z" }] } }
+          : { data: { success: false } },
+      ),
+    );
+    mocks.post.mockResolvedValue({ data: { success: true } });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><TopupManagementTable /></QueryClientProvider>);
+    const panel = await screen.findByTestId("unclaimed-deposits");
+    const button = within(panel).getByRole("button", { name: "Cancel" });
+    fireEvent.click(button);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("30 USDT"));
+    expect(mocks.post).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/user/binance/deposits/1/void"));
+    client.clear();
+  });
+
+  it("only offers cancellation for unpaid orders without money attached", () => {
+    const bank = record(1, { status: "pending", sepay: { flow: "bank", credits: 600, amount_vnd: 500000, verification_status: "pending" } });
+    expect(canCancelOrder(bank)).toBe(true);
+    expect(canCancelOrder({ ...bank, status: "expired", sepay: { ...bank.sepay!, verification_status: "voided", verification_reason: "QR payment expired after 15 minutes" } })).toBe(true);
+    expect(canCancelOrder({ ...bank, status: "expired", sepay: { ...bank.sepay!, verification_status: "voided", verification_reason: "cancelled by user" } })).toBe(false);
+    expect(canCancelOrder({ ...bank, sepay: { ...bank.sepay!, verification_status: "review" } })).toBe(false);
+    expect(canCancelOrder({ ...bank, status: "success", sepay: { ...bank.sepay!, verification_status: "paid" } })).toBe(false);
+    expect(canCancelOrder(expiredBinance)).toBe(true);
+    expect(canCancelOrder({ ...expiredBinance, binance: { ...expiredBinance.binance!, status: "review", matched_deposit_id: 7 } })).toBe(false);
+    expect(canCancelOrder({ ...expiredBinance, binance: { ...expiredBinance.binance!, status: "partial" } })).toBe(false);
+    expect(canCancelOrder({ ...expiredBinance, binance: { ...expiredBinance.binance!, status: "voided" } })).toBe(false);
+  });
+
+  it("cancels an expired order through the provider's admin endpoint", async () => {
+    const expiredBank = record(5, { status: "expired", sepay: { flow: "bank", credits: 100, amount_vnd: 100000, verification_status: "voided", verification_reason: "QR payment expired after 15 minutes" } });
+    mocks.getAll.mockResolvedValue({ success: true, data: { items: [expiredBank, expiredBinance], total: 2, summary: zeroSummary } });
+    mocks.get.mockResolvedValue({ data: { success: false } });
+    mocks.post.mockResolvedValue({ data: { success: true } });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<QueryClientProvider client={new QueryClient()}><TopupManagementTable /></QueryClientProvider>);
+    const buttons = await screen.findAllByRole("button", { name: "Cancel order" });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/user/sepay/orders/ORDER-5/void"));
+    fireEvent.click(buttons[1]);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/user/binance/orders/ORDER-99/void"));
   });
 
   it("sends the order-ID keyword to the server and returns to the first page", async () => {

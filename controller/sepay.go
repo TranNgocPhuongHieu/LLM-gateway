@@ -440,6 +440,24 @@ func SepayAdminConfirm(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"already_completed": already})
 }
 
+// SepayAdminCancel closes an unpaid pending or expired SePay order.
+func SepayAdminCancel(c *gin.Context) {
+	if c.GetInt("role") < common.RoleRootUser {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
+	if err := model.AdminCancelSepayPayment(c.Param("trade_no")); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+		common.ApiError(c, err)
+		return
+	}
+	model.RecordOperationAuditLog(c.GetInt("id"), c.GetInt("role"), "Cancelled SePay order", c.ClientIP(), "sepay.order.cancel", map[string]any{"trade_no": c.Param("trade_no")}, nil, nil, c)
+	common.ApiSuccess(c, gin.H{"trade_no": c.Param("trade_no"), "status": model.SepayVerificationVoided})
+}
+
 func SepayReconcile(c *gin.Context) {
 	if c.GetInt("role") < common.RoleRootUser {
 		c.AbortWithStatus(http.StatusForbidden)

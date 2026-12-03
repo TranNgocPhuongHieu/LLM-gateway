@@ -374,6 +374,37 @@ func BinanceAdminReject(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"status": model.BinanceOrderVoided})
 }
 
+// BinanceAdminCancel closes an unpaid USDT order that holds no deposit.
+func BinanceAdminCancel(c *gin.Context) {
+	if err := model.AdminCancelBinanceTopUp(c.Param("trade_no")); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	model.RecordOperationAuditLog(c.GetInt("id"), c.GetInt("role"), "Cancelled Binance USDT order", c.ClientIP(), "binance.order.cancel", map[string]any{"trade_no": c.Param("trade_no")}, nil, nil, c)
+	common.ApiSuccess(c, gin.H{"status": model.BinanceOrderVoided})
+}
+
+// BinanceAdminVoidDeposit removes an unclaimed deposit from the assignment
+// list.
+func BinanceAdminVoidDeposit(c *gin.Context) {
+	depositID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || depositID <= 0 {
+		common.ApiErrorMsg(c, "invalid deposit id")
+		return
+	}
+	cfg, err := model.GetBinanceConfig()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := model.AdminVoidBinanceDeposit(cfg.AccountScope, depositID); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	model.RecordOperationAuditLog(c.GetInt("id"), c.GetInt("role"), "Voided Binance USDT deposit", c.ClientIP(), "binance.deposit.void", map[string]any{"deposit_id": depositID}, nil, nil, c)
+	common.ApiSuccess(c, gin.H{"status": model.BinanceDepositVoided})
+}
+
 // BinanceAdminUnclaimedDeposits lists successful deposits no order owns.
 func BinanceAdminUnclaimedDeposits(c *gin.Context) {
 	cfg, err := model.GetBinanceConfig()

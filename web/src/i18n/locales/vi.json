@@ -6744,6 +6744,8 @@
     "Promotions apply automatically; no code needed.": "Áp dụng tự động, không cần nhập mã.",
     "Confirm bank receipt": "Xác nhận đã nhận tiền",
     "Confirm receipt for {{user}}, order {{order}}: {{money}} VND → {{credits}} credits. Previously added credits will NOT be deducted. Continue?": "Xác nhận đã nhận tiền của {{user}}, đơn {{order}}: {{money}} VND → cộng {{credits}} credits. Khoản đã cộng tay trước đó KHÔNG được trừ. Tiếp tục?",
+    "Cancel order {{order}} of {{user}}? It will no longer ask for confirmation or review. Credits already added are not changed.": "Huỷ đơn {{order}} của {{user}}? Đơn sẽ không còn chờ xác nhận hay duyệt nữa. Credit đã cộng (nếu có) không bị thay đổi.",
+    "Cancel the {{amount}} USDT deposit? It will be removed from this list and can no longer be assigned.": "Huỷ khoản nạp {{amount}} USDT? Khoản này sẽ bị bỏ khỏi danh sách và không gán cho khách được nữa.",
     "+ Add key": "+ Thêm key",
     "Active keys": "Khóa hoạt động",
     "Add a custom API key to track quota directly without configuring a channel.": "Thêm API key tùy chỉnh để theo dõi quota trực tiếp mà không cần cấu hình Kênh.",

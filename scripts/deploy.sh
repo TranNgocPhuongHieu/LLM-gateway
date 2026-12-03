@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build llm-gateway:current from a commit and recreate the production gateway
+# Build llm-gateway:latest from a commit and recreate the production gateway
 # service of the llm-gateway Compose stack on outbox.
 # Usage: scripts/deploy.sh <commit>
 # Downtime is the container swap (stop grace + startup, about 7 s). If the new
@@ -12,7 +12,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 COMPOSE_FILE=${COMPOSE_FILE:-$ROOT/../docker-compose.yml}
 SERVICE=${SERVICE:-llm-gateway}
-IMAGE=${IMAGE:-llm-gateway:current}
+IMAGE=${IMAGE:-llm-gateway:latest}
 PORT=${PORT:-3000}
 STOP_TIMEOUT=${STOP_TIMEOUT:-5}
 READY_TIMEOUT=${READY_TIMEOUT:-120}
@@ -33,9 +33,10 @@ cid=$(container)
 # The containerd image store only keeps an image addressable through a tag, so
 # the running image is held by a transient :previous tag until this run ends.
 PREV=${IMAGE%:*}:previous
-[ "$(docker container inspect -f '{{.Config.Image}}' "$cid")" = "$IMAGE" ] &&
-  [ "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" = "$(docker container inspect -f '{{.Image}}' "$cid")" ] ||
-  fail "$SERVICE does not run the current $IMAGE; resolve that first"
+# Compared by image ID, so a container created under another tag of the same
+# image (for example before a rename) still passes.
+[ "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" = "$(docker container inspect -f '{{.Image}}' "$cid")" ] ||
+  fail "$SERVICE does not run the image tagged $IMAGE; resolve that first"
 ! docker image inspect "$PREV" >/dev/null 2>&1 || fail "$PREV exists: resolve the last deploy first"
 if [ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$sha" ]; then
   log "$SERVICE already runs $sha"

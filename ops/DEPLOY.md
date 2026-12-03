@@ -5,7 +5,7 @@ defined in `../docker-compose.yml` (outside this repo):
 
 | Service | Container | Image | Published |
 |---|---|---|---|
-| `llm-gateway` | `llm-gateway` | `llm-gateway:current` | `127.0.0.1:3000` |
+| `llm-gateway` | `llm-gateway` | `llm-gateway` (tag `latest`) | `127.0.0.1:3000` |
 | `postgres` | `llm-postgres` | `postgres:15` | `127.0.0.1:15434` |
 | `redis` | `llm-redis` | `redis:7-alpine` | none |
 | `router` (alias `9router`) | `llm-router` | `decolua/9router:latest` | `127.0.0.1:20128` |
@@ -36,13 +36,13 @@ scripts/deploy.sh <commit>
 
 The script:
 
-1. Checks the Compose file, that the `llm-gateway` service is running
-   `llm-gateway:current`, and that no `llm-gateway:previous` tag is left from
+1. Checks the Compose file, that the `llm-gateway` service is running the
+   image tagged `llm-gateway:latest` (compared by image ID), and that no `llm-gateway:previous` tag is left from
    an earlier deploy. It stops here if the running image already has the
    commit's revision label.
 2. Tags the running image `llm-gateway:previous` for the duration of the run
    (the containerd image store cannot address an untagged image), then builds
-   `llm-gateway:current` from `git archive <commit>` with the label
+   `llm-gateway:latest` from `git archive <commit>` with the label
    `org.opencontainers.image.revision=<commit>`. Production keeps running
    during the build.
 3. Recreates only the gateway service:
@@ -51,7 +51,7 @@ The script:
 4. Waits for `GET /readyz` (`READY_TIMEOUT`, default 120 s). On success it
    removes the `previous` image. On failure, or when the new container stops or
    restarts, it prints the new container's last log lines, tags the previous
-   image back as `llm-gateway:current`, recreates the service from it and exits
+   image back as `llm-gateway:latest`, recreates the service from it and exits
    non-zero. The `previous` tag never outlives the run.
 
 Downtime is the stop grace (`STOP_TIMEOUT`, default 5 s) plus startup, about
@@ -62,10 +62,10 @@ Downtime is the stop grace (`STOP_TIMEOUT`, default 5 s) plus startup, about
 - Roll back by deploying the previous commit: `scripts/deploy.sh <commit>`.
   There is no rollback image or tag.
 - The running commit is
-  `docker image inspect llm-gateway:current --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'`.
+  `docker image inspect llm-gateway --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'`.
 - After a deploy, check `curl -fsS http://127.0.0.1:3000/readyz`,
   `https://llm.trnhieu.dev/api/status` and a real request in the admin usage
-  logs. `docker images llm-gateway` must list only `llm-gateway:current`.
+  logs. `docker images llm-gateway` must list only `llm-gateway:latest`.
 
 ## Rehearsal
 

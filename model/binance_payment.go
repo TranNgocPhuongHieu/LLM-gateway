@@ -32,6 +32,7 @@ const (
 	BinanceDepositMatched   = "matched"
 	BinanceDepositSettled   = "settled"
 	BinanceDepositReview    = "review"
+	BinanceDepositVoided    = "voided"
 )
 
 const BinanceConfigOption = "BinanceUSDTConfig"
@@ -751,6 +752,56 @@ func CancelBinanceTopUp(tradeNo string, userID int) error {
 			return err
 		}
 		return tx.Model(&TopUp{}).Where("id = ? AND payment_provider = ? AND status = ?", order.TopUpID, PaymentProviderBinance, common.TopUpStatusPending).Updates(map[string]any{"status": common.TopUpStatusExpired}).Error
+	})
+}
+
+// BinanceAdminCancelReason marks an order or deposit a root administrator
+// closed.
+const BinanceAdminCancelReason = "cancelled by administrator"
+
+// AdminCancelBinanceTopUp closes an unpaid USDT order that holds no deposit
+// (pending, expired or review), so it leaves the needs-review list. Its late
+// reconcile window ends now, so a transfer arriving afterwards stays an
+// unclaimed deposit for manual assignment instead of reviving the order.
+func AdminCancelBinanceTopUp(tradeNo string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var order BinanceTopUp
+		if err := lockForUpdate(tx).Where("trade_no = ?", tradeNo).First(&order).Error; err != nil {
+			return ErrBinanceOrderNotFound
+		}
+		if order.Status == BinanceOrderVoided {
+			return nil
+		}
+		if order.MatchedDepositID != nil {
+			return ErrBinanceMatchConflict
+		}
+		if order.Status != BinanceOrderPending && order.Status != BinanceOrderExpired && order.Status != BinanceOrderReview {
+			return ErrBinanceMatchConflict
+		}
+		now := time.Now()
+		if err := tx.Model(&order).Updates(map[string]any{"status": BinanceOrderVoided, "verification_reason": BinanceAdminCancelReason, "late_reconcile_until": now, "next_reconcile_at": nil, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&TopUp{}).Where("id = ? AND payment_provider = ? AND status = ?", order.TopUpID, PaymentProviderBinance, common.TopUpStatusPending).Updates(map[string]any{"status": common.TopUpStatusExpired}).Error
+	})
+}
+
+// AdminVoidBinanceDeposit removes an unclaimed deposit from the assignment
+// list, for example one the administrator found was never a customer
+// payment. A deposit an order owns is refused.
+func AdminVoidBinanceDeposit(accountScope string, depositID int64) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var deposit BinanceDeposit
+		if err := lockForUpdate(tx).Where("id = ? AND account_scope = ?", depositID, accountScope).First(&deposit).Error; err != nil {
+			return ErrBinanceDepositNotFound
+		}
+		if deposit.MatchStatus == BinanceDepositVoided {
+			return nil
+		}
+		if deposit.MatchedOrderID != nil || deposit.MatchStatus != BinanceDepositUnmatched {
+			return ErrBinanceDepositUsed
+		}
+		return tx.Model(&deposit).Updates(map[string]any{"match_status": BinanceDepositVoided, "review_reason": BinanceAdminCancelReason}).Error
 	})
 }
 

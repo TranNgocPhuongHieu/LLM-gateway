@@ -47,6 +47,24 @@ export const canConfirmBank = (r: TopupRecord) =>
     (r.status === "expired" && r.sepay.verification_status === "voided" &&
       r.sepay.verification_reason === "QR payment expired after 15 minutes"));
 
+// Mirrors the backend admin cancel rules: unpaid SePay orders that are pending
+// or expired after 15 minutes, and USDT orders without a deposit. The backend
+// still refuses an order the bank has already reported.
+export const canCancelOrder = (r: TopupRecord) => {
+  if (r.status === "success") return false;
+  if (r.sepay)
+    return (
+      r.sepay.verification_status === "pending" ||
+      (r.sepay.verification_status === "voided" &&
+        r.sepay.verification_reason === "QR payment expired after 15 minutes")
+    );
+  return (
+    !!r.binance &&
+    !r.binance.matched_deposit_id &&
+    ["pending", "expired", "review"].includes(r.binance.status)
+  );
+};
+
 export function statusKey(r: TopupRecord) {
   if (r.status === "success") return "Successful";
   if (
@@ -269,6 +287,37 @@ export function TopupManagementTable() {
       setBusy("");
     }
   }
+  async function cancelOrder(r: TopupRecord) {
+    if (!window.confirm(t("Cancel order {{order}} of {{user}}? It will no longer ask for confirmation or review. Credits already added are not changed.", {
+      order: r.trade_no, user: r.username ?? r.user_id,
+    }))) return;
+    const provider = r.binance ? "binance" : "sepay";
+    setBusy(r.trade_no);
+    setError("");
+    try {
+      const response = await api.post(`/api/user/${provider}/orders/${encodeURIComponent(r.trade_no)}/void`);
+      if (!isApiSuccess(response.data)) throw new Error("rejected");
+      await history.refresh();
+    } catch {
+      setError(t("Unable to update the order. Please refresh and try again."));
+    } finally {
+      setBusy("");
+    }
+  }
+  async function voidDeposit(deposit: UnclaimedDeposit) {
+    if (!window.confirm(t("Cancel the {{amount}} USDT deposit? It will be removed from this list and can no longer be assigned.", { amount: formatUsdt(deposit.amount_usdt, locale) }))) return;
+    setBusy(`deposit-${deposit.id}`);
+    setError("");
+    try {
+      const response = await api.post(`/api/user/binance/deposits/${deposit.id}/void`);
+      if (!isApiSuccess(response.data)) throw new Error("rejected");
+      await loadUnclaimed();
+    } catch {
+      setError(t("Unable to update the order. Please refresh and try again."));
+    } finally {
+      setBusy("");
+    }
+  }
   async function assign(deposit: UnclaimedDeposit) {
     const userId = Number(window.prompt(t("Assign {{amount}} USDT to user ID:", { amount: formatUsdt(deposit.amount_usdt, locale) })));
     if (!Number.isInteger(userId) || userId <= 0) return;
@@ -337,6 +386,15 @@ export function TopupManagementTable() {
                   onClick={() => void assign(d)}
                 >
                   {t("Assign to user")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 px-2 text-xs text-destructive"
+                  disabled={busy !== ""}
+                  onClick={() => void voidDeposit(d)}
+                >
+                  {t("Cancel")}
                 </Button>
               </li>
             ))}
@@ -658,6 +716,17 @@ export function TopupManagementTable() {
                                 {t("Review")}
                               </Button>
                             </div>
+                          )}
+                          {canCancelOrder(r) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="mt-1 h-8 whitespace-nowrap px-2 text-xs text-destructive"
+                              disabled={busy !== ""}
+                              onClick={() => void cancelOrder(r)}
+                            >
+                              {t("Cancel order")}
+                            </Button>
                           )}
                         </td>
                       </tr>

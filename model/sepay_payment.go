@@ -405,6 +405,48 @@ func CancelSepayPayment(invoice string, userID int) error {
 	})
 }
 
+// SepayAdminCancelReason marks an order a root administrator closed.
+const SepayAdminCancelReason = "cancelled by administrator"
+
+// AdminCancelSepayPayment closes an unpaid SePay order that is pending or
+// expired, so the admin list stops offering manual confirmation for it. It
+// refuses paid and review orders and any order the bank already reported,
+// because those carry money and are resolved with confirmation instead. An
+// order already cancelled by its owner or an administrator is left as is.
+func AdminCancelSepayPayment(invoice string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var topup TopUp
+		if err := lockForUpdate(tx).Where("trade_no = ? AND payment_provider = ?", invoice, PaymentProviderSepay).First(&topup).Error; err != nil {
+			return err
+		}
+		var payment SepayPayment
+		if err := lockForUpdate(tx).Where("top_up_id = ?", topup.Id).First(&payment).Error; err != nil {
+			return err
+		}
+		if topup.Status == common.TopUpStatusSuccess || payment.IPNReceivedAt != nil {
+			return ErrTopUpStatusInvalid
+		}
+		switch payment.VerificationStatus {
+		case SepayVerificationPending:
+		case SepayVerificationVoided:
+			if payment.VerificationReason != "QR payment expired after 15 minutes" {
+				return nil
+			}
+		default:
+			return ErrTopUpStatusInvalid
+		}
+		if err := tx.Model(&payment).Updates(map[string]any{
+			"verification_status": SepayVerificationVoided,
+			"verification_reason": SepayAdminCancelReason,
+			"next_reconcile_at":   nil,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&TopUp{}).Where("id = ? AND status = ?", topup.Id, common.TopUpStatusPending).
+			Update("status", common.TopUpStatusExpired).Error
+	})
+}
+
 func MarkSepayReview(invoice, reason string, voided bool) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var topup TopUp

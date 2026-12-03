@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -204,6 +205,103 @@ func TestBinanceSettlementIsIdempotent(t *testing.T) {
 	var audit BinanceSettlementAudit
 	if err := db.Where("account_scope = ? AND provider_deposit_id = ?", "main", "dep-1").First(&audit).Error; err != nil {
 		t.Fatalf("durable settlement audit missing: %v", err)
+	}
+}
+
+func TestAdminCancelBinanceTopUpAndVoidDeposit(t *testing.T) {
+	db := binanceAmountTestDB(t, "")
+	if err := db.AutoMigrate(&BinanceDeposit{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	createOrder := func(tradeNo, status, topupStatus string, units int64) BinanceTopUp {
+		t.Helper()
+		topup := TopUp{UserId: 1, Amount: 1, Money: 1, TradeNo: tradeNo, PaymentProvider: PaymentProviderBinance, Status: topupStatus}
+		if err := db.Create(&topup).Error; err != nil {
+			t.Fatal(err)
+		}
+		order := BinanceTopUp{TopUpID: topup.Id, UserID: 1, RequestID: tradeNo, AccountScope: "main", TradeNo: tradeNo, Network: BinanceNetworkBEP20, Coin: BinanceCoinUSDT, DepositAddress: "0xaddress", AmountUnits: units, AmountUSDT: "1.000000", Status: status, ExpiresAt: now.Add(-time.Hour), LateReconcileUntil: now.Add(24 * time.Hour)}
+		if err := db.Create(&order).Error; err != nil {
+			t.Fatal(err)
+		}
+		return order
+	}
+	load := func(order BinanceTopUp) (BinanceTopUp, string) {
+		t.Helper()
+		var got BinanceTopUp
+		if err := db.First(&got, order.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		var topup TopUp
+		if err := db.First(&topup, order.TopUpID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return got, topup.Status
+	}
+
+	for _, tc := range []struct{ status, topup string }{
+		{BinanceOrderExpired, common.TopUpStatusExpired},
+		{BinanceOrderPending, common.TopUpStatusPending},
+		{BinanceOrderReview, common.TopUpStatusPending},
+	} {
+		order := createOrder("BN-cancel-"+tc.status, tc.status, tc.topup, 1_000_000+int64(len(tc.status)))
+		if err := AdminCancelBinanceTopUp(order.TradeNo); err != nil {
+			t.Fatalf("%s: %v", tc.status, err)
+		}
+		got, topup := load(order)
+		if got.Status != BinanceOrderVoided || got.VerificationReason != BinanceAdminCancelReason || topup != common.TopUpStatusExpired || got.LateReconcileUntil.After(time.Now()) {
+			t.Fatalf("%s: order=%s %q topup=%s late=%v", tc.status, got.Status, got.VerificationReason, topup, got.LateReconcileUntil)
+		}
+		if err := AdminCancelBinanceTopUp(order.TradeNo); err != nil {
+			t.Fatalf("%s: cancel should be idempotent: %v", tc.status, err)
+		}
+	}
+
+	paid := createOrder("BN-cancel-paid", BinanceOrderPaid, common.TopUpStatusSuccess, 2_000_000)
+	if err := AdminCancelBinanceTopUp(paid.TradeNo); !errors.Is(err, ErrBinanceMatchConflict) {
+		t.Fatalf("paid order: %v", err)
+	}
+	held := createOrder("BN-cancel-held", BinanceOrderReview, common.TopUpStatusPending, 3_000_000)
+	depositID := int64(99)
+	if err := db.Model(&held).Update("matched_deposit_id", depositID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := AdminCancelBinanceTopUp(held.TradeNo); !errors.Is(err, ErrBinanceMatchConflict) {
+		t.Fatalf("order holding a deposit: %v", err)
+	}
+	if got, _ := load(held); got.Status != BinanceOrderReview {
+		t.Fatalf("refused cancel changed the order: %s", got.Status)
+	}
+	if err := AdminCancelBinanceTopUp("BN-missing"); !errors.Is(err, ErrBinanceOrderNotFound) {
+		t.Fatalf("missing order: %v", err)
+	}
+
+	unclaimed := BinanceDeposit{AccountScope: "main", ProviderDepositID: "dep-free", Coin: BinanceCoinUSDT, Network: BinanceNetworkBEP20, Address: "0xaddress", AmountUnits: 30_000_000, AmountUSDT: "30.000000", Status: BinanceDepositSuccess, InsertTime: now, DetectedAt: now, MatchStatus: BinanceDepositUnmatched}
+	owned := BinanceDeposit{AccountScope: "main", ProviderDepositID: "dep-owned", Coin: BinanceCoinUSDT, Network: BinanceNetworkBEP20, Address: "0xaddress", AmountUnits: 10_000_000, AmountUSDT: "10.000000", Status: BinanceDepositSuccess, InsertTime: now, DetectedAt: now, MatchStatus: BinanceDepositSettled, MatchedOrderID: &paid.ID}
+	if err := db.Create(&unclaimed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&owned).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := AdminVoidBinanceDeposit("other", unclaimed.ID); !errors.Is(err, ErrBinanceDepositNotFound) {
+		t.Fatalf("deposit of another account scope: %v", err)
+	}
+	if err := AdminVoidBinanceDeposit("main", owned.ID); !errors.Is(err, ErrBinanceDepositUsed) {
+		t.Fatalf("owned deposit: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := AdminVoidBinanceDeposit("main", unclaimed.ID); err != nil {
+			t.Fatalf("void %d: %v", i, err)
+		}
+	}
+	var got BinanceDeposit
+	if err := db.First(&got, unclaimed.ID).Error; err != nil || got.MatchStatus != BinanceDepositVoided || got.ReviewReason != BinanceAdminCancelReason {
+		t.Fatalf("deposit not voided: %+v %v", got, err)
+	}
+	listed, err := ListUnclaimedBinanceDeposits("main", 10)
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("voided deposit still listed: %d %v", len(listed), err)
 	}
 }
 

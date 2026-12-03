@@ -45,20 +45,26 @@ type AdminUserSummary struct {
 	ActiveUsers        int64 `json:"active_users"`
 }
 
+// AdminRequestSummary counts final request outcomes. Requests the client
+// ended itself (see clientCancelSQL) are not failures: they are left out of
+// Total and Errors and counted in Cancelled.
 type AdminRequestSummary struct {
-	Total  int64 `json:"total"`
-	Errors int64 `json:"errors"`
+	Total     int64 `json:"total"`
+	Errors    int64 `json:"errors"`
+	Cancelled int64 `json:"cancelled"`
 }
 
-// AdminUserRequestSummary is one user's final request outcomes in the range.
-// Cancelled counts errors where the client closed the connection first, so
-// the Overview can tell client time-outs from upstream failures.
+// AdminUserRequestSummary is one user's final request outcomes in the range,
+// counted as in AdminRequestSummary. NoResponse is the part of Errors where
+// the client gave up because the upstream sent nothing, so the Overview can
+// tell a silent upstream from other failures.
 type AdminUserRequestSummary struct {
-	UserID    int    `json:"user_id"`
-	Username  string `json:"username"`
-	Total     int64  `json:"total"`
-	Errors    int64  `json:"errors"`
-	Cancelled int64  `json:"cancelled"`
+	UserID     int    `json:"user_id"`
+	Username   string `json:"username"`
+	Total      int64  `json:"total"`
+	Errors     int64  `json:"errors"`
+	Cancelled  int64  `json:"cancelled"`
+	NoResponse int64  `json:"no_response"`
 }
 
 type AdminUsageSummary struct {
@@ -255,20 +261,44 @@ func getAdminUserSummary(startTimestamp int64, endTimestamp int64, excludeIDs []
 	return summary, nil
 }
 
+// adminLogOtherColumn is the logs.other column as text for LIKE matching.
+func adminLogOtherColumn() string {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return "toString(other)"
+	}
+	return "other"
+}
+
+// clientCancelSQL matches final error rows the client ended itself: cancelled
+// requests whose cancel_cause is not an upstream failure (controller/relay.go
+// writes "client", "upstream_no_response" or "upstream_error"). Rows written
+// before cancel_cause existed have none; an upstream error event
+// (claude_error) among them is still the upstream's failure.
+func clientCancelSQL() (string, []any) {
+	other := "COALESCE(" + adminLogOtherColumn() + ", '')"
+	return "(type = ? AND " + other + " LIKE ? AND " + other + " NOT LIKE ? AND " + other + " NOT LIKE ?)",
+		[]any{LogTypeError, `%"request_cancelled":true%`, `%"cancel_cause":"upstream_%`, `%"error_type":"claude_error"%`}
+}
+
 // getAdminRequestSummary counts final customer-visible outcomes: successful
 // consume logs (LogTypeConsume) and final error logs (LogTypeError). Retry
 // attempts flagged request_final=false are excluded, as in the self summary.
+// Client cancels are counted apart (see AdminRequestSummary).
 // The usage summary is the quota charged on the same consume logs.
 func getAdminRequestSummary(startTimestamp int64, endTimestamp int64, excludeIDs []int) (AdminRequestSummary, AdminUsageSummary, error) {
 	var summary AdminRequestSummary
 	var usage AdminUsageSummary
 	var rows []struct {
-		Type     int   `gorm:"column:type"`
-		RowCount int64 `gorm:"column:row_count"`
-		Quota    int64 `gorm:"column:quota_sum"`
+		Type      int   `gorm:"column:type"`
+		RowCount  int64 `gorm:"column:row_count"`
+		Cancelled int64 `gorm:"column:cancelled"`
+		Quota     int64 `gorm:"column:quota_sum"`
 	}
+	cancelled, cancelledArgs := clientCancelSQL()
 	tx := LOG_DB.Model(&Log{}).
-		Select("type, COUNT(*) AS row_count, COALESCE(SUM(quota), 0) AS quota_sum").
+		Select("type, COUNT(*) AS row_count, "+
+			"SUM(CASE WHEN "+cancelled+" THEN 1 ELSE 0 END) AS cancelled, "+
+			"COALESCE(SUM(quota), 0) AS quota_sum", cancelledArgs...).
 		Where("type IN ? AND created_at >= ? AND created_at <= ?",
 			[]int{LogTypeConsume, LogTypeError}, startTimestamp, endTimestamp)
 	tx = hideIntermediateRelayErrors(excludeUserIDs(tx, excludeIDs), "")
@@ -281,8 +311,9 @@ func getAdminRequestSummary(startTimestamp int64, endTimestamp int64, excludeIDs
 			summary.Total += row.RowCount
 			usage.ConsumedQuota += row.Quota
 		case LogTypeError:
-			summary.Total += row.RowCount
-			summary.Errors += row.RowCount
+			summary.Total += row.RowCount - row.Cancelled
+			summary.Errors += row.RowCount - row.Cancelled
+			summary.Cancelled += row.Cancelled
 		}
 	}
 	return summary, usage, nil
@@ -291,16 +322,21 @@ func getAdminRequestSummary(startTimestamp int64, endTimestamp int64, excludeIDs
 // getAdminRequestsByUser counts the same final outcomes as
 // getAdminRequestSummary, grouped by user, ordered by total requests.
 func getAdminRequestsByUser(startTimestamp int64, endTimestamp int64, excludeIDs []int) ([]AdminUserRequestSummary, error) {
-	otherColumn := "other"
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		otherColumn = "toString(other)"
-	}
+	cancelled, cancelledArgs := clientCancelSQL()
+	args := make([]any, 0, 3*len(cancelledArgs)+3)
+	args = append(args, cancelledArgs...)
+	args = append(args, LogTypeError)
+	args = append(args, cancelledArgs...)
+	args = append(args, cancelledArgs...)
+	args = append(args, LogTypeError, `%"cancel_cause":"upstream_no_response"%`)
 	rows := make([]AdminUserRequestSummary, 0)
 	tx := LOG_DB.Model(&Log{}).
-		Select("user_id, MAX(username) AS username, COUNT(*) AS total, "+
-			"SUM(CASE WHEN type = ? THEN 1 ELSE 0 END) AS errors, "+
-			"SUM(CASE WHEN type = ? AND COALESCE("+otherColumn+", '') LIKE ? THEN 1 ELSE 0 END) AS cancelled",
-			LogTypeError, LogTypeError, `%"request_cancelled":true%`).
+		Select("user_id, MAX(username) AS username, "+
+			"SUM(CASE WHEN "+cancelled+" THEN 0 ELSE 1 END) AS total, "+
+			"SUM(CASE WHEN type = ? AND NOT "+cancelled+" THEN 1 ELSE 0 END) AS errors, "+
+			"SUM(CASE WHEN "+cancelled+" THEN 1 ELSE 0 END) AS cancelled, "+
+			"SUM(CASE WHEN type = ? AND COALESCE("+adminLogOtherColumn()+", '') LIKE ? THEN 1 ELSE 0 END) AS no_response",
+			args...).
 		Where("type IN ? AND created_at >= ? AND created_at <= ?",
 			[]int{LogTypeConsume, LogTypeError}, startTimestamp, endTimestamp)
 	tx = hideIntermediateRelayErrors(excludeUserIDs(tx, excludeIDs), "")

@@ -82,6 +82,25 @@ describe('RecentErrorsCard', () => {
     )
   })
 
+  it('names client cancels and a silent model instead of a server error', async () => {
+    mocks.summary.mockResolvedValue({
+      success: true,
+      data: {
+        total: 5,
+        truncated: false,
+        categories: [
+          { category: 'client_cancelled', count: 4, last_at: 1_700_000_000, model_name: 'claude-x' },
+          { category: 'upstream_no_response', count: 1, last_at: 1_700_000_100, model_name: 'claude-x' },
+        ],
+      },
+    })
+    renderCard()
+
+    expect(await screen.findByText('Cancelled by the client')).toBeTruthy()
+    expect(screen.getByText('No response from the model')).toBeTruthy()
+    expect(screen.queryByText('Server error')).toBeNull()
+  })
+
   it('shows the empty state when no errors were recorded', async () => {
     mocks.summary.mockResolvedValue({
       success: true,

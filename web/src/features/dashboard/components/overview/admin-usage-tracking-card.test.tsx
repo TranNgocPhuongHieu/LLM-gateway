@@ -73,8 +73,8 @@ beforeEach(() => {
     success: true,
     data: {
       requests_by_user: [
-        { user_id: 7, username: 'alice', total: 200, errors: 10, cancelled: 8 },
-        { user_id: 8, username: 'bob', total: 5, errors: 0, cancelled: 0 },
+        { user_id: 7, username: 'alice', total: 200, errors: 10, cancelled: 8, no_response: 3 },
+        { user_id: 8, username: 'bob', total: 5, errors: 0, cancelled: 0, no_response: 0 },
       ],
     },
   })
@@ -89,12 +89,32 @@ describe('AdminUsageTrackingCard', () => {
   it('shows each customer success rate and splits client cancels', async () => {
     renderCard()
 
+    // Client cancels are already outside total and errors: 190 / 200.
     expect(await screen.findByText('95.0% success')).toBeTruthy()
-    expect(screen.getByText('8 client cancelled · 2 other errors')).toBeTruthy()
+    expect(
+      screen.getByText('3 no upstream response · 7 other errors · 8 client cancelled (not counted)')
+    ).toBeTruthy()
     expect(screen.getByText('100.0% success')).toBeTruthy()
     expect(mocks.summary).toHaveBeenCalledWith(
       expect.objectContaining({ exclude_internal: true })
     )
+  })
+
+  it('shows client cancels for a customer with no counted request', async () => {
+    mocks.summary.mockResolvedValue({
+      success: true,
+      data: {
+        requests_by_user: [
+          { user_id: 7, username: 'alice', total: 200, errors: 0, cancelled: 0, no_response: 0 },
+          { user_id: 8, username: 'bob', total: 0, errors: 0, cancelled: 2, no_response: 0 },
+        ],
+      },
+    })
+    renderCard()
+
+    expect(await screen.findByText('2 client cancelled (not counted)')).toBeTruthy()
+    // Only alice has a success rate; bob has nothing to divide by.
+    expect(screen.getAllByText(/% success/)).toHaveLength(1)
   })
 
   it('ranks customers in credits, never raw quota units', async () => {

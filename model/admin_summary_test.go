@@ -55,8 +55,12 @@ func seedAdminSummaryFixtures(t *testing.T, db *gorm.DB) {
 		}
 		return string(encoded)
 	}
-	cancelled := func() string {
-		encoded, err := json.Marshal(map[string]any{"request_final": true, "request_cancelled": true})
+	cancelled := func(extra map[string]any) string {
+		fields := map[string]any{"request_final": true, "request_cancelled": true}
+		for key, value := range extra {
+			fields[key] = value
+		}
+		encoded, err := json.Marshal(fields)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,10 +78,19 @@ func seedAdminSummaryFixtures(t *testing.T, db *gorm.DB) {
 		{Id: 7, UserId: 2, Type: LogTypeConsume, CreatedAt: 3000, ModelName: "gpt-4o", Quota: 300},
 		{Id: 8, UserId: 3, Type: LogTypeConsume, CreatedAt: 9000, ModelName: "gpt-4o", Quota: 400},
 		// Error logs: one final and one intermediate retry in range, one final out of range.
-		{Id: 9, UserId: 1, Username: "alice", Type: LogTypeError, CreatedAt: 2100, Content: "status_code=429, rate limit", Other: cancelled()},
+		// Id 9 is a client cancel written before cancel_cause existed.
+		{Id: 9, UserId: 1, Username: "alice", Type: LogTypeError, CreatedAt: 2100, Content: "status_code=408, client request canceled: context canceled", Other: cancelled(nil)},
 		{Id: 10, UserId: 1, Type: LogTypeError, CreatedAt: 2200, Content: "status_code=503, dial tcp failed", Other: retry(false)},
 		{Id: 11, UserId: 2, Type: LogTypeError, CreatedAt: 3100, Content: "status_code=500, boom", Other: retry(true)},
 		{Id: 12, UserId: 2, Type: LogTypeError, CreatedAt: 9500, Content: "status_code=500, boom", Other: retry(true)},
+		// Cancelled requests that are still failures: the upstream sent
+		// nothing (13), the upstream failed first (14), and an old row with an
+		// upstream error event (15). Id 16 is u3's only in-range request, a
+		// client cancel.
+		{Id: 13, UserId: 1, Type: LogTypeError, CreatedAt: 2300, Content: "status_code=504, upstream sent no response within 118s; the client gave up", Other: cancelled(map[string]any{"cancel_cause": "upstream_no_response", "upstream_events": 0})},
+		{Id: 14, UserId: 1, Type: LogTypeError, CreatedAt: 2400, Content: "status_code=500, generation timed out", Other: cancelled(map[string]any{"cancel_cause": "upstream_error", "error_type": "claude_error"})},
+		{Id: 15, UserId: 2, Type: LogTypeError, CreatedAt: 3200, Content: "status_code=500, upstream is failing right now", Other: cancelled(map[string]any{"error_type": "claude_error"})},
+		{Id: 16, UserId: 3, Type: LogTypeError, CreatedAt: 2600, Content: "status_code=499, client closed the request after 40s while the upstream was answering (12 events received)", Other: cancelled(map[string]any{"cancel_cause": "client", "upstream_events": 12})},
 	}
 	if err := db.Create(&logs).Error; err != nil {
 		t.Fatal(err)
@@ -235,17 +248,20 @@ func TestGetAdminSummaryUsersAndRequests(t *testing.T) {
 	if summary.Users != wantUsers {
 		t.Fatalf("users = %+v, want %+v", summary.Users, wantUsers)
 	}
-	// Final consume logs: 3 in range (ids 5-7). Final errors: ids 9 and 11.
-	// Intermediate retry (id 10) and out-of-range rows are excluded.
-	wantRequests := AdminRequestSummary{Total: 5, Errors: 2}
+	// Final consume logs: 3 in range (ids 5-7). Final errors: ids 11, 13, 14
+	// and 15; client cancels 9 and 16 are counted apart. Intermediate retry
+	// (id 10) and out-of-range rows are excluded.
+	wantRequests := AdminRequestSummary{Total: 7, Errors: 4, Cancelled: 2}
 	if summary.Requests != wantRequests {
 		t.Fatalf("requests = %+v, want %+v", summary.Requests, wantRequests)
 	}
-	// Per user: u1 has consume 5, 6 and final error 9 (cancelled by the
-	// client); u2 has consume 7 and final error 11.
+	// Per user: u1 has consume 5, 6, errors 13 (no upstream response) and 14,
+	// and client cancel 9; u2 has consume 7 and errors 11 and 15; u3 has only
+	// client cancel 16.
 	wantByUser := []AdminUserRequestSummary{
-		{UserID: 1, Username: "alice", Total: 3, Errors: 1, Cancelled: 1},
-		{UserID: 2, Username: "", Total: 2, Errors: 1, Cancelled: 0},
+		{UserID: 1, Username: "alice", Total: 4, Errors: 2, Cancelled: 1, NoResponse: 1},
+		{UserID: 2, Username: "", Total: 3, Errors: 2, Cancelled: 0},
+		{UserID: 3, Username: "", Total: 0, Errors: 0, Cancelled: 1},
 	}
 	if !reflect.DeepEqual(summary.RequestsByUser, wantByUser) {
 		t.Fatalf("requests by user = %+v, want %+v", summary.RequestsByUser, wantByUser)
@@ -287,14 +303,15 @@ func TestGetAdminSummaryExcludeInternalDropsAdminUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Only u2 remains: consume id 7 and final error id 11.
+	// Only u2 and u3 remain: consume id 7, final errors 11 and 15, and u3's
+	// client cancel 16.
 	if summary.Users.ActiveUsers != 1 {
 		t.Fatalf("active users = %d, want 1", summary.Users.ActiveUsers)
 	}
-	if want := (AdminRequestSummary{Total: 2, Errors: 1}); summary.Requests != want {
+	if want := (AdminRequestSummary{Total: 3, Errors: 2, Cancelled: 1}); summary.Requests != want {
 		t.Fatalf("requests = %+v, want %+v", summary.Requests, want)
 	}
-	if want := []AdminUserRequestSummary{{UserID: 2, Total: 2, Errors: 1}}; !reflect.DeepEqual(summary.RequestsByUser, want) {
+	if want := []AdminUserRequestSummary{{UserID: 2, Total: 3, Errors: 2}, {UserID: 3, Cancelled: 1}}; !reflect.DeepEqual(summary.RequestsByUser, want) {
 		t.Fatalf("requests by user = %+v, want %+v", summary.RequestsByUser, want)
 	}
 	if summary.Usage.ConsumedQuota != 300 {
@@ -313,16 +330,18 @@ func TestGetAdminSummaryExcludeInternalDropsAdminUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if errorsAll.Total != 2 || errorsCustomers.Total != 1 {
-		t.Fatalf("error totals all/customers = %d/%d, want 2/1", errorsAll.Total, errorsCustomers.Total)
+	// The error summary lists every final error row, client cancels included
+	// (as their own category): ids 9, 11 and 13-16; customers 11, 15 and 16.
+	if errorsAll.Total != 6 || errorsCustomers.Total != 3 {
+		t.Fatalf("error totals all/customers = %d/%d, want 6/3", errorsAll.Total, errorsCustomers.Total)
 	}
-	// A specific user id ignores exclude_internal.
+	// A specific user id ignores exclude_internal: u1 has ids 9, 13 and 14.
 	own, err := GetErrorSummary(1, 1000, 5000, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if own.Total != 1 {
-		t.Fatalf("user 1 error total = %d, want 1", own.Total)
+	if own.Total != 3 {
+		t.Fatalf("user 1 error total = %d, want 3", own.Total)
 	}
 
 	// The admin log list follows the same filter.

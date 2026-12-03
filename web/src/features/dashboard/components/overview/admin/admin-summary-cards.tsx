@@ -204,6 +204,13 @@ export function AdminSummaryCards(props: {
             {' · '}
             {t('{{count}} errors', { count: formatNumber(requests.errors, locale) })}
           </span>
+          {requests.cancelled > 0 && (
+            <span className='text-muted-foreground text-xs tabular-nums'>
+              {t('{{value}} client cancels not counted', {
+                value: formatNumber(requests.cancelled, locale),
+              })}
+            </span>
+          )}
         </KpiCard>
       </div>
     </div>

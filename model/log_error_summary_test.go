@@ -52,6 +52,11 @@ func TestClassifyErrorLogContent(t *testing.T) {
 		{"Model name not specified, model name cannot be empty", "invalid_request"},
 		{"status_code=400, bad_request_body", "invalid_request"},
 		{"Invalid playground request: missing model", "invalid_request"},
+		// Client cancels and silent upstreams (controller/relay.go)
+		{"status_code=499, client closed the request after 40s while the upstream was answering (12 events received)", "client_cancelled"},
+		{"status_code=499, client closed the request after 3s, before the upstream responded", "client_cancelled"},
+		{"status_code=408, client request canceled: context canceled", "client_cancelled"},
+		{"status_code=504, upstream sent no response within 118s; the client gave up", "upstream_no_response"},
 		// server_error fallback, including internal rate-limit check failures
 		{"status_code=500, upstream returned 500", "server_error"},
 		{"status_code=503, dial tcp 10.0.0.5:443: connection refused", "server_error"},

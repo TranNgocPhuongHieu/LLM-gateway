@@ -120,8 +120,9 @@ func TestGetAdminSummaryEmptyDatabaseEnvelope(t *testing.T) {
 				ActiveUsers        *int64 `json:"active_users"`
 			} `json:"users"`
 			Requests struct {
-				Total  *int64 `json:"total"`
-				Errors *int64 `json:"errors"`
+				Total     *int64 `json:"total"`
+				Errors    *int64 `json:"errors"`
+				Cancelled *int64 `json:"cancelled"`
 			} `json:"requests"`
 			Usage struct {
 				ConsumedQuota *int64 `json:"consumed_quota"`
@@ -137,7 +138,7 @@ func TestGetAdminSummaryEmptyDatabaseEnvelope(t *testing.T) {
 	d := body.Data
 	if d.Topup.CreditedQuota == nil || d.Topup.Count == nil || d.Topup.PendingCount == nil || d.Topup.ByMethod == nil ||
 		d.Users.NewUsers == nil || d.Users.NewGoogleUsers == nil || d.Users.SignupQuotaGranted == nil || d.Users.ActiveUsers == nil ||
-		d.Requests.Total == nil || d.Requests.Errors == nil ||
+		d.Requests.Total == nil || d.Requests.Errors == nil || d.Requests.Cancelled == nil ||
 		d.Topup.PaidVND == nil || d.Topup.BonusVND == nil || d.Usage.ConsumedQuota == nil {
 		t.Fatalf("response is missing a contract field: %s", recorder.Body.String())
 	}

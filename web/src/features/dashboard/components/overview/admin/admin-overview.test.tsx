@@ -97,7 +97,7 @@ const summaryData = {
     signup_quota_granted: 5_000_000, // 10 credits
     active_users: 77,
   },
-  requests: { total: 2000, errors: 50 },
+  requests: { total: 2000, errors: 50, cancelled: 30 },
   usage: { consumed_quota: 50_000_000 },
 }
 
@@ -165,6 +165,8 @@ describe('AdminOverview', () => {
 
     expect(screen.getByText('2,000')).toBeTruthy()
     expect(screen.getByText(/Error rate 2\.5%/).className).not.toContain('text-destructive')
+    // Client cancels are outside the total and the error rate.
+    expect(screen.getByText('30 client cancels not counted')).toBeTruthy()
 
     expect(mocks.summary).toHaveBeenCalledWith({
       start_timestamp: Math.floor(range.start.getTime() / 1000),

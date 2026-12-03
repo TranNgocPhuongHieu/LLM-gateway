@@ -9,7 +9,7 @@
 - Preserve dirty worktree changes. Treat API routes, persisted JSON keys, DB fields, relay formats, and `web/src/i18n/locales/vi.json` as contracts.
 - Context-first: run the matching command before opening a large file; prefer the output's line numbers over repeated dumps.
 - `relaykit` is a separate Go module; its standard check is `(cd relaykit && go test ./...)`.
-- Naming: the product is `llm-gateway`; `newapi`/`new-api` is the old name. New Docker images, tags, Compose projects and containers use `llm-gateway` and keep exactly one gateway image, `llm-gateway:current`: no rollback, candidate, timestamp or PID tags, and remove the previous container and image after each deploy (roll back by rebuilding the previous commit). Do not rename the existing `newapi` Compose project or `new-api-*` containers (deploy guards depend on them). Scripts and tests that build throwaway images must remove them when done.
+- Naming: the product is `llm-gateway`; `newapi`/`new-api` is the old name. New Docker images, tags, Compose projects and containers use `llm-gateway` and keep exactly one gateway image, `llm-gateway:current`: no rollback, candidate, timestamp or PID tags, and remove the previous container and image after each deploy (roll back by rebuilding the previous commit). Production deploys use `scripts/deploy.sh <commit>` (see `ops/DEPLOY.md`). Scripts and tests that build throwaway images must remove them when done.
 
 | Command | Use |
 |---|---|
@@ -106,7 +106,7 @@
 | `model/user.go`, `controller/user.go`, `service/auth_session.go` | user/session functions | User identity, sessions, roles and access. |
 | `controller/group.go`, `service/group.go`, `model/prefill_group.go` | group functions | Group membership and quota policy. |
 | `model/redemption.go`, `model/topup.go`, `controller/topup*.go` | redemption/topup/payment handlers | Credits, wallet funding, payment callbacks. |
-| `model/user_oauth_binding.go`, `controller/custom_oauth_provider.go`, `controller/secure_verification.go`, `model/passkey.go` | OAuth/verification/passkey | Login and sensitive-operation verification; use actual files from `overview`. |
+| `model/user_oauth_binding.go`, `controller/google_oauth.go`, `controller/secure_verification.go`, `model/passkey.go` | OAuth/verification/passkey | Login and sensitive-operation verification; use actual files from `overview`. |
 
 ### 3.5 Logs, analytics and system settings
 

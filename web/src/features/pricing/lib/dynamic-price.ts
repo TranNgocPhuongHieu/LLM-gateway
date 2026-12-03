@@ -30,6 +30,7 @@ import {
   getCurrentTimePricingTiers,
   parseTaskTiersFromExpr,
   parseTiersFromExpr,
+  withDefaultCacheWritePrice,
   splitBillingExprAndRequestRules,
   tryParseRequestRuleExpr,
   type BillingVar,
@@ -260,7 +261,7 @@ export function getDynamicPricingTiers(
   if (isTaskUsagePricingModel(model)) {
     return parseTaskTiersFromExpr(billingExpr, model.billing_usage_schema, true)
   }
-  return parseTiersFromExpr(billingExpr)
+  return withDefaultCacheWritePrice(parseTiersFromExpr(billingExpr))
 }
 
 export function hasDynamicRequestRules(model: PricingModel): boolean {
@@ -339,7 +340,6 @@ export function getDynamicPriceEntries(
   }
 
   return BILLING_PRICING_VARS.flatMap((variable) => {
-    if (variable.key === 'cc' || variable.key === 'cc1h') return []
     if (!variable.field) return []
     const value = Number((tier as ParsedTier)[variable.field])
     if (!Number.isFinite(value) || value < 0) return []

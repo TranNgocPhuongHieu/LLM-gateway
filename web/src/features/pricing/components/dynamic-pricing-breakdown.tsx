@@ -36,6 +36,7 @@ import {
   MATCH_RANGE,
   SOURCE_TIME,
   parseTiersFromExpr,
+  withDefaultCacheWritePrice,
   requestRuleGroupsFromTrace,
   splitBillingExprAndRequestRules,
   tryParseRequestRuleExpr,
@@ -316,7 +317,7 @@ export function DynamicPricingBreakdown({
     const split = splitBillingExprAndRequestRules(expr)
     const parsedTiers = usageSchema
       ? getTaskPricingDisplayTiers(split.billingExpr, usageSchema)
-      : parseTiersFromExpr(split.billingExpr)
+      : withDefaultCacheWritePrice(parseTiersFromExpr(split.billingExpr))
     let parsedRules =
       requestRules != null
         ? requestRuleGroupsFromTrace(requestRules)
@@ -412,7 +413,6 @@ export function DynamicPricingBreakdown({
     }
     const fields: BreakdownPriceField[] = BILLING_PRICING_VARS.filter(
       (variable) => {
-        if (variable.key === 'cc' || variable.key === 'cc1h') return false
         if (hideCacheColumns && variable.group === 'cache') return false
         return tiers.some(
           (tier) =>

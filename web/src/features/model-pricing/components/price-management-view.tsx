@@ -127,6 +127,8 @@ function PriceVndInput(props: {
   hasPricing: boolean
   placeholder?: string
   onChangeVnd: (vnd: number) => void
+  // When set, clearing the field calls it instead of entering a zero price.
+  onClear?: () => void
   className?: string
   'aria-label'?: string
 }) {
@@ -151,6 +153,11 @@ function PriceVndInput(props: {
     const nextText = e.target.value
     const normalized = nextText.trim().replace(',', '.')
     if (normalized === '') {
+      if (props.onClear) {
+        setDraft({ text: nextText, lastVnd: undefined })
+        props.onClear()
+        return
+      }
       setDraft({ text: nextText, lastVnd: 0 })
       props.onChangeVnd(0)
       return
@@ -183,12 +190,18 @@ function PriceVndInput(props: {
   )
 }
 
+// Credits per 1M tokens as the price inputs show them (1 credit = 1,000 VND).
+function formatCreditsPer1M(vnd: number): string {
+  const decimalSeparator = resolveAppLocale().startsWith('vi') ? ',' : '.'
+  return String(Math.round((vnd / 1000) * 1000000) / 1000000).replace('.', decimalSeparator)
+}
+
 function parseExpressionToDraft(model: string, expr: string): ModelSellingPriceDraft {
   const longContext = readLongContextPricing(expr)
   let inputCoeff = 0
   let cacheReadCoeff = 0
   let outputCoeff = 0
-  let cacheWriteCoeff = 0
+  let cacheWriteCoeff: number | undefined
   let hasPricing = false
 
   if (expr && expr.trim()) {
@@ -224,7 +237,9 @@ function parseExpressionToDraft(model: string, expr: string): ModelSellingPriceD
     inputVnd: hasPricing ? Math.round(inputCoeff * VND_EXCHANGE_RATE) : 0,
     cacheReadVnd: hasPricing ? Math.round(cacheReadCoeff * VND_EXCHANGE_RATE) : 0,
     outputVnd: hasPricing ? Math.round(outputCoeff * VND_EXCHANGE_RATE) : 0,
-    cacheWriteVnd: cacheWriteCoeff > 0 ? Math.round(cacheWriteCoeff * VND_EXCHANGE_RATE) : undefined,
+    // An explicit zero is a free cache write; no cc term means the default
+    // quarter of the output price (service/tiered_settle.go).
+    cacheWriteVnd: cacheWriteCoeff === undefined ? undefined : Math.round(cacheWriteCoeff * VND_EXCHANGE_RATE),
     isOpusOrSol: isOpus || isSol,
     isMultiTier,
     rawExpr: expr,
@@ -258,6 +273,9 @@ export function updateExpressionDraft(origExpr: string, draft: ModelSellingPrice
 
   if (!origExpr) {
     let expr = `tier("base", p * ${pVal} + c * ${cVal} + cr * ${crVal}`
+    if (draft.cacheWriteVnd !== undefined) {
+      expr += ` + cc * ${expressionValue('cc', draft.cacheWriteVnd)}`
+    }
     expr += ')'
     return draft.longContext ? applyLongContextPricing(expr, draft.longContext) : expr
   }
@@ -280,6 +298,22 @@ export function updateExpressionDraft(origExpr: string, draft: ModelSellingPrice
     updated = updated.replace(/\bcr\s*\*\s*[0-9.]+/, `cr * ${crVal}`)
   } else if (draft.cacheReadVnd > 0) {
     updated = updated.replace(/tier\("base",\s*/, `tier("base", cr * ${crVal} + `)
+  }
+
+  // A cleared cache-write price removes the cc term, so the default quarter of
+  // the output price applies.
+  const ccTerm = /\bcc\s*\*\s*[0-9.]+/
+  if (draft.cacheWriteVnd !== undefined) {
+    const ccVal = expressionValue('cc', draft.cacheWriteVnd)
+    if (ccTerm.test(updated)) {
+      updated = updated.replace(ccTerm, `cc * ${ccVal}`)
+    } else {
+      updated = updated.replace(/tier\("base",\s*/, `tier("base", cc * ${ccVal} + `)
+    }
+  } else {
+    updated = updated
+      .replace(/\s*\+\s*cc\s*\*\s*[0-9.]+/, '')
+      .replace(/\bcc\s*\*\s*[0-9.]+\s*\+\s*/, '')
   }
 
   return draft.longContext ? applyLongContextPricing(updated, draft.longContext) : updated
@@ -533,7 +567,7 @@ export function PriceManagementView() {
   const handleSellingPriceChange = (
     model: string,
     field: 'inputVnd' | 'cacheReadVnd' | 'outputVnd' | 'cacheWriteVnd',
-    value: number
+    value: number | undefined
   ) => {
     setSellingDrafts((prev) => {
       const current = prev[model]
@@ -543,7 +577,8 @@ export function PriceManagementView() {
         [model]: {
           ...current,
           hasPricing: true,
-          [field]: Math.max(0, value),
+          // Only the cache-write price may be cleared (back to its default).
+          [field]: value === undefined && field === 'cacheWriteVnd' ? undefined : Math.max(0, value ?? 0),
         },
       }
     })
@@ -944,6 +979,7 @@ export function PriceManagementView() {
                             <TableHead className='text-right font-medium'>{t('Input (credit / 1M)')}</TableHead>
                             <TableHead className='text-right font-medium'>{t('Cache-read (credit / 1M)')}</TableHead>
                             <TableHead className='text-right font-medium'>{t('Output (credit / 1M)')}</TableHead>
+                            <TableHead className='text-right font-medium' title={t('Leave empty to charge a quarter of the output price.')}>{t('Cache-write (credit / 1M)')}</TableHead>
                             <TableHead className='text-center w-[80px] font-medium'>{t('Actions')}</TableHead>
                           </TableRow>
                         </TableHeader>
@@ -952,7 +988,7 @@ export function PriceManagementView() {
                             <Fragment key={item.model}>
                               {(index === 0 || modelFamily(visibleSellingModels[index - 1].model) !== modelFamily(item.model)) && (
                                 <TableRow className='bg-muted/40'>
-                                  <TableCell colSpan={6}>
+                                  <TableCell colSpan={7}>
                                     <label className='flex items-center gap-3 font-medium'>
                                       <Checkbox aria-label={`${t('Select group')} ${modelFamily(item.model)}`} checked={visibleNames.filter((name) => modelFamily(name) === modelFamily(item.model)).every((name) => selectedModels.has(name))} onCheckedChange={(checked) => toggleModels(visibleNames.filter((name) => modelFamily(name) === modelFamily(item.model)), checked)} />
                                       {modelFamily(item.model).toUpperCase()}
@@ -1035,6 +1071,21 @@ export function PriceManagementView() {
                                   }
                                   className='h-7 w-28 ml-auto text-right font-mono text-xs'
                                   aria-label={`${t('Output (credit / 1M)')} ${item.model}`}
+                                />
+                              </TableCell>
+                              <TableCell className='text-right py-2.5'>
+                                <PriceVndInput
+                                  valueVnd={item.cacheWriteVnd}
+                                  hasPricing={item.cacheWriteVnd !== undefined}
+                                  placeholder={item.hasPricing
+                                    ? t('Default {{value}}', { value: formatCreditsPer1M(item.outputVnd / 4) })
+                                    : t('Not configured')}
+                                  onChangeVnd={(vnd) =>
+                                    handleSellingPriceChange(item.model, 'cacheWriteVnd', vnd)
+                                  }
+                                  onClear={() => handleSellingPriceChange(item.model, 'cacheWriteVnd', undefined)}
+                                  className='h-7 w-28 ml-auto text-right font-mono text-xs'
+                                  aria-label={`${t('Cache-write (credit / 1M)')} ${item.model}`}
                                 />
                               </TableCell>
                               <TableCell className='text-center py-2.5'>
@@ -1197,7 +1248,7 @@ export function PriceManagementView() {
           </div>
           <p className='text-muted-foreground text-xs'>{t('Context includes cached input, not output. Above the threshold, multipliers apply to the entire request. Changes only affect new requests after saving selling prices.')}</p>
           <div className='grid grid-cols-2 gap-3'>
-            {(Object.keys(contextFields) as (keyof LongContextPricing)[]).filter(field => field !== 'cacheWrite').map(field => (
+            {(Object.keys(contextFields) as (keyof LongContextPricing)[]).map(field => (
               <label key={field} className='grid gap-1 text-xs'>
                 {t(field === 'threshold' ? 'Input context threshold (tokens)' : field === 'input' ? 'Input multiplier' : field === 'output' ? 'Output multiplier' : field === 'cacheRead' ? 'Cache-read multiplier' : 'Cache-write multiplier')}
                 <Input disabled={!contextEnabled} value={contextFields[field]} inputMode={field === 'threshold' ? 'numeric' : 'decimal'} onChange={event => setContextFields(previous => ({ ...previous, [field]: event.target.value }))} />

@@ -354,6 +354,17 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	return summary
 }
 
+// setTieredCacheTokens makes the log show cache reads and writes apart, as a
+// tiered expression billed them; the summary counted writes as reads.
+func setTieredCacheTokens(summary *textQuotaSummary, reads, writes5m, writes1h int) {
+	summary.CacheTokens = reads
+	summary.CacheCreationTokens = writes5m + writes1h
+	summary.CacheCreationTokens5m, summary.CacheCreationTokens1h = 0, 0
+	if writes1h > 0 {
+		summary.CacheCreationTokens5m, summary.CacheCreationTokens1h = writes5m, writes1h
+	}
+}
+
 func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) string {
 	if usage != nil && usage.UsageSemantic != "" {
 		return usage.UsageSemantic
@@ -384,6 +395,10 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	// Affinity cache stats must not count cache writes as cache hits.
 	affinityUsage := inputOnlyCacheWriteUsage(billingUsage, separateInput)
+	// Tiered expressions price cache writes on their own (applyCacheWritePricing);
+	// ratio billing still charges them at the cache-read rate.
+	tieredUsage := affinityUsage
+	writes5m, writes1h := cacheWriteTokenSplit(billingUsage)
 	billingUsage = cacheWriteAsCacheReadUsage(billingUsage, separateInput)
 	if usage == nil {
 		extraContent = append(extraContent, "上游无计费信息")
@@ -411,16 +426,19 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	// its conditions must still run and may select a token-priced fallback.
 	if billingUsage == nil && snap != nil && billingexpr.UsesFixedPricingByHash(snap.ExprString, snap.ExprHash) {
 		billingUsage = &dto.Usage{PromptTokens: summary.PromptTokens, CompletionTokens: summary.CompletionTokens, TotalTokens: summary.TotalTokens}
+		tieredUsage = billingUsage
 	}
 	if billingUsage != nil {
 		var tieredUsedVars map[string]bool
 		if snap := relayInfo.TieredBillingSnapshot; snap != nil {
 			tieredUsedVars = billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
 		}
-		tieredTokens = BuildTieredTokenParams(billingUsage, summary.IsClaudeUsageSemantic, tieredUsedVars)
+		tieredTokens = BuildTieredTokenParams(tieredUsage, summary.IsClaudeUsageSemantic, tieredUsedVars)
+		applyCacheWritePricing(&tieredTokens, writes5m, writes1h, tieredUsedVars)
 		tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, tieredTokens)
 		if tieredOk {
 			tieredBillingApplied = true
+			setTieredCacheTokens(&summary, tieredUsage.PromptTokensDetails.CachedTokens, writes5m, writes1h)
 			tieredResult = tieredRes
 			summary.Quota = composeTieredTextQuota(relayInfo, summary, tieredQuota, tieredRes)
 			summary.FixedPriceBilling = isFixedPriceSettlement(relayInfo, tieredRes)

@@ -20,15 +20,9 @@ import { api } from '@/lib/api'
 import type { ApiRequestConfig } from '@/lib/http-client'
 
 import type {
-  PaymentRequest,
-  AmountRequest,
   ApiResponse,
   TopupInfoResponse,
-  AmountResponse,
-  PaymentResponse,
-  StripePaymentResponse,
   BillingHistoryResponse,
-  CompleteOrderRequest,
 } from './types'
 
 // ============================================================================
@@ -47,57 +41,6 @@ export function isApiSuccess(response: ApiResponse): boolean {
  */
 export async function getTopupInfo(): Promise<TopupInfoResponse> {
   const res = await api.get('/api/user/topup/info')
-  return res.data
-}
-
-/**
- * Calculate payment amount for regular payment
- */
-export async function calculateAmount(
-  request: AmountRequest
-): Promise<AmountResponse> {
-  const res = await api.post('/api/user/amount', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return res.data
-}
-
-/**
- * Calculate payment amount for Stripe payment
- */
-export async function calculateStripeAmount(
-  request: AmountRequest
-): Promise<AmountResponse> {
-  const res = await api.post('/api/user/stripe/amount', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return res.data
-}
-
-/**
- * Request regular payment
- */
-export async function requestPayment(
-  request: PaymentRequest
-): Promise<PaymentResponse> {
-  const res = await api.post('/api/user/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return {
-    ...res.data,
-    url: res.data.url || (res as unknown as { url?: string }).url,
-  }
-}
-
-/**
- * Request Stripe payment
- */
-export async function requestStripePayment(
-  request: PaymentRequest
-): Promise<StripePaymentResponse> {
-  const res = await api.post('/api/user/stripe/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
   return res.data
 }
 
@@ -194,16 +137,6 @@ export async function getAdminTopupList(
     query.append('today_end', params.todayEnd.toString())
   }
   const res = await api.get(`/api/user/topup?${query.toString()}`, config)
-  return res.data
-}
-
-/**
- * Complete a pending order (admin only)
- */
-export async function completeOrder(
-  request: CompleteOrderRequest
-): Promise<ApiResponse> {
-  const res = await api.post('/api/user/topup/complete', request)
   return res.data
 }
 

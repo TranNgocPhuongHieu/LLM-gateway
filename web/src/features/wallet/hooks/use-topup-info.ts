@@ -21,114 +21,14 @@ import { useState, useEffect, useCallback } from 'react'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { getTopupInfo } from '../api'
-import {
-  generatePresetAmounts,
-  mergePresetAmounts,
-  getMinTopupAmount,
-} from '../lib'
-import type { TopupInfo, PresetAmount, PaymentMethod } from '../types'
+import type { TopupInfo } from '../types'
 
 // ============================================================================
 // Topup Info Hook
 // ============================================================================
 
-function parseJsonArray(data: unknown): unknown[] {
-  if (Array.isArray(data)) {
-    return data
-  }
-
-  if (typeof data === 'string') {
-    try {
-      const parsed = JSON.parse(data)
-      return Array.isArray(parsed) ? parsed : []
-    } catch {
-      return []
-    }
-  }
-
-  return []
-}
-
-function parsePaymentMethods(
-  data: unknown,
-  stripeMinTopup: number
-): PaymentMethod[] {
-  return parseJsonArray(data)
-    .filter(
-      (item): item is Record<string, unknown> =>
-        !!item && typeof item === 'object'
-    )
-    .map((item) => {
-      const rawMinTopup = Number(item.min_topup)
-      const normalizedMinTopup = Number.isFinite(rawMinTopup) ? rawMinTopup : 0
-      const type = typeof item.type === 'string' ? item.type : ''
-
-      return {
-        name: typeof item.name === 'string' ? item.name : '',
-        type,
-        color: typeof item.color === 'string' ? item.color : undefined,
-        icon: typeof item.icon === 'string' ? item.icon : undefined,
-        min_topup:
-          type === 'stripe' && normalizedMinTopup <= 0
-            ? stripeMinTopup
-            : normalizedMinTopup,
-      }
-    })
-    .filter(
-      (item) =>
-        item.name &&
-        item.type &&
-        !['creem', 'waffo', 'waffo_pancake', 'sepay_bank_transfer'].includes(item.type)
-    )
-}
-
-function parseAmountOptions(data: unknown): number[] {
-  return parseJsonArray(data)
-    .map((item) => Number(item))
-    .filter((item) => Number.isFinite(item) && item > 0)
-}
-
-function parseDiscountMap(data: unknown): Record<number, number> {
-  if (!data) {
-    return {}
-  }
-
-  let parsedData = data
-
-  if (typeof data === 'string') {
-    try {
-      parsedData = JSON.parse(data)
-    } catch {
-      return {}
-    }
-  }
-
-  if (
-    !parsedData ||
-    typeof parsedData !== 'object' ||
-    Array.isArray(parsedData)
-  ) {
-    return {}
-  }
-
-  return Object.entries(parsedData).reduce<Record<number, number>>(
-    (result, [key, value]) => {
-      const numericKey = Number(key)
-      const numericValue = Number(value)
-
-      if (Number.isFinite(numericKey) && Number.isFinite(numericValue)) {
-        result[numericKey] = numericValue
-      }
-
-      return result
-    },
-    {}
-  )
-}
-
 export function useTopupInfo() {
   const [topupInfo, setTopupInfo] = useState<TopupInfo | null>(null)
-  const [presetAmounts, setPresetAmounts] = useState<PresetAmount[]>([])
   const [loading, setLoading] = useState(true)
 
   const fetchTopupInfo = useCallback(async () => {
@@ -142,29 +42,7 @@ export function useTopupInfo() {
         return
       }
 
-      const processedData: TopupInfo = {
-        ...response.data,
-        pay_methods: parsePaymentMethods(
-          response.data.pay_methods,
-          response.data.stripe_min_topup
-        ),
-        amount_options: parseAmountOptions(response.data.amount_options),
-        discount: parseDiscountMap(response.data.discount),
-      }
-
-      setTopupInfo(processedData)
-
-      if (processedData.amount_options.length > 0) {
-        const customPresets = mergePresetAmounts(
-          processedData.amount_options,
-          processedData.discount || {}
-        )
-        setPresetAmounts(customPresets)
-      } else {
-        const minTopup = getMinTopupAmount(processedData)
-        const defaultPresets = generatePresetAmounts(minTopup)
-        setPresetAmounts(defaultPresets)
-      }
+      setTopupInfo(response.data)
     } catch (err) {
       handleServerError(err)
     } finally {
@@ -186,7 +64,6 @@ export function useTopupInfo() {
 
   return {
     topupInfo,
-    presetAmounts,
     loading,
     refetch: fetchTopupInfo,
   }

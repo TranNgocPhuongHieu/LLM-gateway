@@ -33,86 +33,22 @@ export interface ApiResponse<T = unknown> {
  * Standard API response types
  */
 export type TopupInfoResponse = ApiResponse<TopupInfo>
-export type AmountResponse = ApiResponse<string>
-export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
-  url?: string
-}
-export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
 /**
- * Payment method configuration
- */
-export interface PaymentMethod {
-  /** Display name of payment method */
-  name: string
-  /** Payment method type identifier */
-  type: string
-  /** Legacy optional color for UI display */
-  color?: string
-  /** Minimum topup amount for this payment method */
-  min_topup?: number
-  /** Optional react-icons component name or safe icon URL */
-  icon?: string
-}
-
-/**
- * Topup configuration information
+ * Topup configuration information (GET /api/user/topup/info)
  */
 export interface TopupInfo {
-  /** Whether online topup is enabled */
-  enable_online_topup: boolean
-  /** Whether Stripe topup is enabled */
-  enable_stripe_topup: boolean
+  enable_sepay_topup?: boolean
   enable_binance_topup?: boolean
   binance_min_usdt?: string
   binance_max_usdt?: string
   binance_addresses?: Record<string, string>
   binance_networks?: Record<string, boolean>
-  /** Available payment methods */
-  pay_methods: PaymentMethod[]
-  /** Minimum topup amount for online topup */
-  min_topup: number
-  /** Minimum topup amount for Stripe */
-  stripe_min_topup: number
-  /** Preset amount options */
-  amount_options: number[]
-  /** Discount rates by amount */
-  discount: Record<number, number>
   /** Optional topup link for purchasing codes */
   topup_link?: string
-  /** Whether redemption code usage is enabled */
-  enable_redemption?: boolean
   /** Whether compliance confirmation has been completed */
   payment_compliance_confirmed?: boolean
   /** Current compliance terms version */
   payment_compliance_terms_version?: string
-}
-
-/**
- * Preset amount option with optional discount
- */
-export interface PresetAmount {
-  /** Preset amount value */
-  value: number
-  /** Optional discount rate (0-1) */
-  discount?: number
-}
-
-/**
- * Payment request parameters
- */
-export interface PaymentRequest {
-  /** Topup amount */
-  amount: number
-  /** Payment method identifier */
-  payment_method: string
-}
-
-/**
- * Amount calculation request
- */
-export interface AmountRequest {
-  /** Topup amount to calculate */
-  amount: number
 }
 
 /**
@@ -180,11 +116,4 @@ export interface TopupSummary {
   pending: number
   success: number
   cancelled: number
-}
-
-/**
- * Complete order request (admin only)
- */
-export interface CompleteOrderRequest {
-  trade_no: string
 }

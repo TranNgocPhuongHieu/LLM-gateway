@@ -17,20 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Search, Copy, Check, ChevronLeft, ChevronRight } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { StatusBadge } from "@/components/status-badge";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -71,20 +60,13 @@ export function BillingHistory({
     pageSize,
     keyword,
     loading,
-    completing,
     isAdmin,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
-    handleCompleteOrder,
     refresh,
   } = useBillingHistory({ refreshKey, scope });
 
-  const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null);
-  const handleConfirmComplete = async () => {
-    if (confirmTradeNo && (await handleCompleteOrder(confirmTradeNo)))
-      setConfirmTradeNo(null);
-  };
   const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false });
 
   const totalPages = Math.ceil(total / pageSize);
@@ -313,20 +295,6 @@ export function BillingHistory({
                             )}
                           </p>
                         )}
-                      {isAdmin &&
-                        record.payment_provider !== "sepay" &&
-                        record.status === "pending" && (
-                          <div className="mt-4 flex justify-end">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setConfirmTradeNo(record.trade_no)}
-                              disabled={completing}
-                            >
-                              {t("Complete Order")}
-                            </Button>
-                          </div>
-                        )}
                     </div>
                   );
                 })}
@@ -370,33 +338,6 @@ export function BillingHistory({
           )}
         </div>
       </section>
-
-      <AlertDialog
-        open={!!confirmTradeNo}
-        onOpenChange={(open) => !open && setConfirmTradeNo(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Complete Order")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(
-                "Are you sure you want to manually complete this order? The user will be credited with the corresponding quota.",
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={completing}>
-              {t("Cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmComplete}
-              disabled={completing}
-            >
-              {completing ? t("Processing...") : t("Confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

@@ -101,7 +101,7 @@ func seedAdminSummaryTopUps(t *testing.T, db *gorm.DB) {
 			PaymentProvider: PaymentProviderBinance, Status: common.TopUpStatusSuccess, CreateTime: 2900, CompleteTime: 3000},
 		// Epay success in range: no durable quota, empty currency.
 		{Id: 5, UserId: 1, Amount: 1, Money: 7.5, TradeNo: "EPAY-1", PaymentMethod: "alipay",
-			PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, CreateTime: 3900, CompleteTime: 4000},
+			PaymentProvider: "epay", Status: common.TopUpStatusSuccess, CreateTime: 3900, CompleteTime: 4000},
 		// Pending SePay order flagged for review, created out of range: counted in pending only.
 		{Id: 6, UserId: 1, Amount: 1, Money: 100000, TradeNo: "SEPAY-REVIEW", PaymentMethod: "sepay_bank_transfer",
 			PaymentProvider: PaymentProviderSepay, Status: common.TopUpStatusPending, CreateTime: 9999},
@@ -110,7 +110,7 @@ func seedAdminSummaryTopUps(t *testing.T, db *gorm.DB) {
 			PaymentProvider: PaymentProviderBinance, Status: common.TopUpStatusPending, CreateTime: 2600},
 		// Pending Epay order with no review state: not counted anywhere.
 		{Id: 8, UserId: 1, Amount: 1, Money: 1, TradeNo: "EPAY-PENDING", PaymentMethod: "alipay",
-			PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending, CreateTime: 2700},
+			PaymentProvider: "epay", Status: common.TopUpStatusPending, CreateTime: 2700},
 		// Successful Binance order whose review flag was cleared by settlement: not pending.
 		{Id: 9, UserId: 2, Amount: 1, Money: 260000, TradeNo: "USDT-DONE", PaymentMethod: "binance_usdt_BEP20",
 			PaymentProvider: PaymentProviderBinance, Status: common.TopUpStatusSuccess, CreateTime: 2800, CompleteTime: 2810},

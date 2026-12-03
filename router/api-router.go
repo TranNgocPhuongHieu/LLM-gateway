@@ -49,7 +49,6 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.POST("/oauth/google/bind/start", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("account-security"), middleware.DisableCache(), controller.GoogleBindStart)
 		apiRouter.GET("/ratio_config", middleware.CriticalRateLimit(), controller.GetRatioConfig)
 
-		apiRouter.POST("/stripe/webhook", anonymousRequestBodyLimit, controller.StripeWebhook)
 		apiRouter.POST("/payment/sepay/ipn", anonymousRequestBodyLimit, controller.SepayIPN)
 		apiRouter.POST("/payment/sepay/webhook", anonymousRequestBodyLimit, controller.SepayBankWebhook)
 
@@ -69,8 +68,6 @@ func SetApiRouter(router *gin.Engine) {
 			userRoute.POST("/login/passkey/begin", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.LoginPasskeyBegin)
 			userRoute.POST("/login/passkey/finish", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.LoginPasskeyFinish)
 			//userRoute.POST("/tokenlog", middleware.CriticalRateLimit(), controller.TokenLog)
-			userRoute.POST("/epay/notify", anonymousRequestBodyLimit, controller.EpayNotify)
-			userRoute.GET("/epay/notify", controller.EpayNotify)
 			userRoute.GET("/groups", controller.GetUserGroups)
 
 			selfRoute := userRoute.Group("/")
@@ -96,10 +93,6 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.DELETE("/passkey", middleware.DisableCache(), controller.PasskeyDelete)
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
-				selfRoute.POST("/pay", middleware.CriticalRateLimit(), controller.RequestEpay)
-				selfRoute.POST("/amount", controller.RequestAmount)
-				selfRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.RequestStripePay)
-				selfRoute.POST("/stripe/amount", controller.RequestStripeAmount)
 				selfRoute.GET("/sepay/config", controller.GetSepayPublicConfig)
 				selfRoute.POST("/sepay/pay", middleware.CriticalRateLimit(), controller.RequestSepayPay)
 				selfRoute.GET("/sepay/orders/:trade_no", controller.GetSepayOrder)
@@ -123,7 +116,6 @@ func SetApiRouter(router *gin.Engine) {
 			{
 				adminRoute.GET("/", controller.GetAllUsers)
 				adminRoute.GET("/topup", controller.GetAllTopUps)
-				adminRoute.POST("/topup/complete", controller.AdminCompleteTopUp)
 				adminRoute.POST("/sepay/orders/:trade_no/reconcile", controller.SepayReconcile)
 				adminRoute.POST("/sepay/orders/:trade_no/confirm", controller.SepayAdminConfirm)
 				adminRoute.POST("/binance/orders/:trade_no/reconcile", controller.BinanceAdminReconcile)

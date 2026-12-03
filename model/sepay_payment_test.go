@@ -246,9 +246,6 @@ func TestSepayEncryptedConfigAndIdempotentSettlement(t *testing.T) {
 	if err := SaveSepayConfig(changed); err == nil {
 		t.Fatal("changed merchant with outstanding checkout")
 	}
-	if err := ManualCompleteTopUp(p.OrderInvoiceNumber, ""); err == nil {
-		t.Fatal("manual completion bypassed verification")
-	}
 	already, err := CompleteSepayPayment(p.OrderInvoiceNumber, "provider-order", "provider-transaction", "")
 	if err != nil || already {
 		t.Fatalf("first settlement %v", err)

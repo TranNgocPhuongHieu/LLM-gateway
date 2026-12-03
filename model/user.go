@@ -704,14 +704,10 @@ func (user *User) ClearBinding(bindingType string) error {
 		return updateUserCache(*user)
 	}
 
+	// Email and Google are the only supported login bindings; the retired
+	// third-party provider columns stay in the schema but are no longer managed.
 	bindingColumnMap := map[string]string{
-		"email":    "email",
-		"github":   "github_id",
-		"discord":  "discord_id",
-		"oidc":     "oidc_id",
-		"wechat":   "wechat_id",
-		"telegram": "telegram_id",
-		"linuxdo":  "linux_do_id",
+		"email": "email",
 	}
 
 	column, ok := bindingColumnMap[bindingType]
@@ -720,13 +716,7 @@ func (user *User) ClearBinding(bindingType string) error {
 	}
 
 	if err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&User{}).Where("id = ?", user.Id).Update(column, "").Error; err != nil {
-			return err
-		}
-		if bindingType == ExternalIdentityProviderTelegram {
-			return ReleaseExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, user.Id)
-		}
-		return nil
+		return tx.Model(&User{}).Where("id = ?", user.Id).Update(column, "").Error
 	}); err != nil {
 		return err
 	}

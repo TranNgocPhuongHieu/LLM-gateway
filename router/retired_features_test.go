@@ -29,12 +29,16 @@ func TestManagementRoutesRetireOptionalFeatures(t *testing.T) {
 			t.Errorf("external OAuth route still registered: %s", route.Path)
 		}
 	}
-	for _, retired := range []string{"GET /api/user/aff", "POST /api/user/aff_transfer", "POST /api/user/topup", "GET /api/user/checkin", "POST /api/user/checkin"} {
+	for _, retired := range []string{"GET /api/user/aff", "POST /api/user/aff_transfer", "POST /api/user/topup", "GET /api/user/checkin", "POST /api/user/checkin",
+		// Epay and Stripe checkout were removed; SePay and Binance USDT remain.
+		"POST /api/user/pay", "POST /api/user/amount", "POST /api/user/stripe/pay", "POST /api/user/stripe/amount", "POST /api/stripe/webhook",
+		"GET /api/user/epay/notify", "POST /api/user/epay/notify", "POST /api/user/topup/complete"} {
 		if present[retired] {
 			t.Errorf("retired wallet route still registered: %s", retired)
 		}
 	}
-	for _, retained := range []string{"GET /api/user/topup/info", "POST /api/user/pay", "POST /api/user/stripe/pay", "POST /api/stripe/webhook", "PUT /api/user/setting"} {
+	for _, retained := range []string{"GET /api/user/topup/info", "PUT /api/user/setting",
+		"POST /api/payment/sepay/ipn", "POST /api/payment/sepay/webhook", "POST /api/user/sepay/pay", "GET /api/user/binance/config"} {
 		if !present[retained] {
 			t.Errorf("retained payment/settings route missing: %s", retained)
 		}

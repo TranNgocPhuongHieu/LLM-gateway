@@ -223,27 +223,27 @@ func sepayQuotaForVND(amountVND int64, quotaPerUnit, exchangeRate float64) (int,
 	return quota, err
 }
 
-// SepayBonusPermille returns the promotional bonus for the fixed VND tiers in
-// tenths of a percent (75 = 7.5%). The bonus is applied to credited quota,
-// while the bank transfer amount stays equal to the amount shown in the QR
-// request.
-func SepayBonusPermille(amountVND int64) int64 {
+// SepayBonusBasisPoints returns the promotional bonus for the fixed VND tiers
+// in hundredths of a percent (375 = 3.75%). The bonus is applied to credited
+// quota, while the bank transfer amount stays equal to the amount shown in the
+// QR request.
+func SepayBonusBasisPoints(amountVND int64) int64 {
 	switch {
 	case amountVND >= 1_000_000:
-		return 150
+		return 750
 	case amountVND >= 500_000:
-		return 100
+		return 500
 	case amountVND >= 200_000:
-		return 75
+		return 375
 	case amountVND >= 100_000:
-		return 50
+		return 250
 	default:
 		return 0
 	}
 }
 
 func sepayCreditedVND(amountVND int64) int64 {
-	return amountVND + amountVND*SepayBonusPermille(amountVND)/1000
+	return amountVND + amountVND*SepayBonusBasisPoints(amountVND)/10000
 }
 
 func CreateSepayPayment(userID int, requestID string, amount int64, rate float64, cfg SepayConfig) (*SepayPayment, error) {

@@ -188,14 +188,14 @@ func TestSepayPromotionTiers(t *testing.T) {
 	}{
 		{10_000, 0, 10_000},
 		{99_000, 0, 99_000},
-		{150_000, 50, 157_500},
-		{100_000, 50, 105_000},
-		{200_000, 75, 215_000},
-		{213_000, 75, 228_975},
-		{500_000, 100, 550_000},
-		{1_000_000, 150, 1_150_000},
+		{150_000, 250, 153_750},
+		{100_000, 250, 102_500},
+		{200_000, 375, 207_500},
+		{213_000, 375, 220_987},
+		{500_000, 500, 525_000},
+		{1_000_000, 750, 1_075_000},
 	} {
-		if got := SepayBonusPermille(tc.amount); got != tc.bonus {
+		if got := SepayBonusBasisPoints(tc.amount); got != tc.bonus {
 			t.Fatalf("bonus for %d: got %d want %d", tc.amount, got, tc.bonus)
 		}
 		if got := sepayCreditedVND(tc.amount); got != tc.want {

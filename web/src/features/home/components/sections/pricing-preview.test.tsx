@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -30,6 +31,11 @@ vi.mock('@/features/pricing/hooks/use-pricing-data', () => ({
   }),
 }))
 
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  getPromotionAnnouncement: async () => ({ success: true, data: [] }),
+}))
+
 vi.mock('@/features/pricing/lib/dynamic-price', () => ({
   getDynamicDisplayGroupRatio: () => 1,
   getDynamicPricingSummary: (model: { model_name: string }) => ({
@@ -48,7 +54,12 @@ afterEach(cleanup)
 describe('homepage pricing preview', () => {
   it('shows the four requested models in the configured order, independent of API order', async () => {
     const { PricingPreview } = await import('./pricing-preview')
-    render(<PricingPreview />)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <PricingPreview />
+      </QueryClientProvider>
+    )
 
     const rows = screen.getAllByRole('row').slice(1)
     expect(rows.map((row) => row.querySelector('td')?.textContent)).toEqual([

@@ -1,5 +1,6 @@
-import { CheckCircle2, QrCode, Sparkles } from "lucide-react";
+import { CheckCircle2, QrCode, Send, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
+import { SUPPORT_TELEGRAM_HANDLE, SUPPORT_TELEGRAM_URL } from "@/lib/constants";
 
 // Shared presentation for the bank QR and USDT top-up tabs so both read as one
 // checkout: same preset cards, receive summary, next-tier hint and empty state.
@@ -123,7 +124,7 @@ export function TopupSteps({
 }: {
   title: string;
   steps: string[];
-  footer: string;
+  footer: ReactNode;
 }) {
   return (
     <div className="flex min-h-72 flex-col justify-center rounded-xl border border-dashed p-5 sm:p-7">
@@ -141,8 +142,38 @@ export function TopupSteps({
       </ol>
       <p className="mx-auto mt-6 flex max-w-sm items-start gap-2 text-xs text-muted-foreground">
         <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" />
-        {footer}
+        <span>{footer}</span>
       </p>
     </div>
+  );
+}
+
+// Where customers reach the owner when a top-up needs a human.
+export function SupportLink() {
+  return (
+    <a
+      href={SUPPORT_TELEGRAM_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-semibold text-primary underline-offset-2 hover:underline"
+    >
+      Telegram @{SUPPORT_TELEGRAM_HANDLE}
+    </a>
+  );
+}
+
+export function TopupSupportNote({ vi }: { vi: boolean }) {
+  return (
+    <p
+      className="flex items-center gap-2 text-sm text-muted-foreground"
+      data-testid="topup-support"
+    >
+      <Send className="size-4 shrink-0 text-primary" />
+      <span>
+        {vi ? "Gặp vấn đề khi nạp tiền? Nhắn " : "Problem with a top-up? Message "}
+        <SupportLink />
+        {vi ? " kèm mã đơn." : " with your order number."}
+      </span>
+    </p>
   );
 }

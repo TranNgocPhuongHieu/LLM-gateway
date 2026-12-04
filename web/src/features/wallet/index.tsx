@@ -20,11 +20,13 @@ import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
 import { SectionPageLayout } from "@/components/layout";
+import { normalizeInterfaceLanguage } from "@/i18n/languages";
 import { getSelf } from "@/lib/api";
 import { BillingHistory } from "./components/dialogs/billing-history-dialog";
 import { WalletStatsCard } from "./components/wallet-stats-card";
 import { SepayTopup } from "./components/sepay-topup";
 import { BinanceUsdtTopup } from "./components/binance-usdt-topup";
+import { TopupSupportNote } from "./components/topup-parts";
 import { useTopupInfo } from "./hooks";
 import type { UserWalletData } from "./types";
 
@@ -33,7 +35,9 @@ interface WalletProps {
 }
 
 export function Wallet(props: WalletProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const vi =
+    normalizeInterfaceLanguage(i18n.resolvedLanguage || i18n.language) === "vi";
   const [user, setUser] = useState<UserWalletData | null>(null);
   const [userLoading, setUserLoading] = useState(true);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
@@ -79,23 +83,26 @@ export function Wallet(props: WalletProps) {
           <WalletStatsCard user={user} loading={userLoading} />
           {user?.id ? (
             <div id="wallet-add-funds" className="scroll-mt-4 space-y-4">
-              <div className="flex w-fit rounded-xl border bg-card p-1">
-                <button
-                  type="button"
-                  className={`rounded-lg px-5 py-2 text-sm font-semibold ${topupTab === "sepay" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
-                  onClick={() => setTopupTab("sepay")}
-                >
-                  {t("Bank QR")}
-                </button>
-                {topupInfo?.enable_binance_topup ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex w-fit rounded-xl border bg-card p-1">
                   <button
                     type="button"
-                    className={`rounded-lg px-5 py-2 text-sm font-semibold ${topupTab === "binance" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
-                    onClick={() => setTopupTab("binance")}
+                    className={`rounded-lg px-5 py-2 text-sm font-semibold ${topupTab === "sepay" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                    onClick={() => setTopupTab("sepay")}
                   >
-                    USDT
+                    {t("Bank QR")}
                   </button>
-                ) : null}
+                  {topupInfo?.enable_binance_topup ? (
+                    <button
+                      type="button"
+                      className={`rounded-lg px-5 py-2 text-sm font-semibold ${topupTab === "binance" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                      onClick={() => setTopupTab("binance")}
+                    >
+                      USDT
+                    </button>
+                  ) : null}
+                </div>
+                <TopupSupportNote vi={vi} />
               </div>
               {topupTab === "sepay" ? (
                 <SepayTopup

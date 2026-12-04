@@ -6,6 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { SupportLink } from "./topup-parts";
 
 type Network = "BEP20" | "TRC20";
 type BonusTier = { min_usdt: string; max_usdt?: string; bonus_percent: string };
@@ -229,6 +230,9 @@ export function BinanceUsdtTopup({ onPaid }: { onPaid: () => void }) {
                   {formatUsdt(result.amount_usdt ?? "0", locale)} USDT → +{number(result.credits ?? 0)} credit
                 </p>
                 {result.reason && <p className="mt-1 text-muted-foreground">{t(result.reason)}</p>}
+                <p className="mt-2">
+                  <SupportLink />
+                </p>
               </>
             )}
             {result.status === "confirming" && !gaveUp && (
@@ -244,9 +248,14 @@ export function BinanceUsdtTopup({ onPaid }: { onPaid: () => void }) {
               </p>
             )}
             {gaveUp && (
-              <p className="text-destructive">
-                {t("Still not found. Check the transaction ID, or send it to the admin for support.")}
-              </p>
+              <>
+                <p className="text-destructive">
+                  {t("Still not found. Check the transaction ID, or send it to the admin for support.")}
+                </p>
+                <p className="mt-2">
+                  <SupportLink />
+                </p>
+              </>
             )}
           </div>
         )}

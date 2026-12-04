@@ -127,7 +127,7 @@ export function DailyCostChart(props: { range: TimeRange | null }) {
           {/* quota_data is flushed from memory every few minutes
               (DataExportInterval), so the latest requests show up late. */}
           {' · '}
-          {t('Updates every few minutes')}
+          {t('Updates every minute')}
         </span>
       </div>
       <div className='mt-3 min-h-[280px]'>{body}</div>

@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
@@ -97,31 +98,87 @@ func LogQuotaData(params QuotaDataLogParams) {
 	logQuotaDataCache(quotaData)
 }
 
+// quotaDataFlushMu serializes flushes so two writers never race on the same
+// hourly row; CacheQuotaDataLock only guards the map, so billing is not held
+// up while rows are written.
+var quotaDataFlushMu sync.Mutex
+
+// quotaDataLastFlush is when the last flush finished, in Unix nanoseconds.
+var quotaDataLastFlush atomic.Int64
+
+// quotaDataReadMaxAge bounds how far dashboard reads may trail billing.
+const quotaDataReadMaxAge = 15 * time.Second
+
 func SaveQuotaDataCache() {
+	quotaDataFlushMu.Lock()
+	defer quotaDataFlushMu.Unlock()
 	CacheQuotaDataLock.Lock()
-	defer CacheQuotaDataLock.Unlock()
-	size := len(CacheQuotaData)
+	pending := CacheQuotaData
+	CacheQuotaData = make(map[string]*QuotaData)
+	CacheQuotaDataLock.Unlock()
+
 	// 如果缓存中有数据，就保存到数据库中
 	// 1. 先查询数据库中是否有数据
 	// 2. 如果有数据，就更新数据
 	// 3. 如果没有数据，就插入数据
-	for _, quotaData := range CacheQuotaData {
+	for _, quotaData := range pending {
 		quotaDataDB := &QuotaData{}
 		DB.Table("quota_data").
 			Where("user_id = ? and username = ? and model_name = ? and created_at = ? and use_group = ? and token_id = ? and channel_id = ? and node_name = ?",
 				quotaData.UserID, quotaData.Username, quotaData.ModelName, quotaData.CreatedAt, quotaData.UseGroup, quotaData.TokenID, quotaData.ChannelID, quotaData.NodeName).
 			First(quotaDataDB)
 		if quotaDataDB.Id > 0 {
-			//quotaDataDB.Count += quotaData.Count
-			//quotaDataDB.Quota += quotaData.Quota
-			//DB.Table("quota_data").Save(quotaDataDB)
 			increaseQuotaData(quotaData)
 		} else {
 			DB.Table("quota_data").Create(quotaData)
 		}
 	}
-	CacheQuotaData = make(map[string]*QuotaData)
-	common.SysLog(fmt.Sprintf("保存数据看板数据成功，共保存%d条数据", size))
+	quotaDataLastFlush.Store(time.Now().UnixNano())
+	if len(pending) > 0 {
+		common.SysLog(fmt.Sprintf("保存数据看板数据成功，共保存%d条数据", len(pending)))
+	}
+}
+
+// FlushQuotaDataForRead runs before a dashboard read of quota_data. When the
+// last flush is older than quotaDataReadMaxAge it writes the pending rows, so
+// charts and totals match the request logs instead of trailing them by up to
+// DataExportInterval; otherwise it only waits for a flush in progress, so the
+// read never sees half-written rows.
+func FlushQuotaDataForRead() {
+	if !common.DataExportEnabled {
+		return
+	}
+	if time.Since(time.Unix(0, quotaDataLastFlush.Load())) >= quotaDataReadMaxAge {
+		SaveQuotaDataCache()
+		return
+	}
+	quotaDataFlushMu.Lock()
+	quotaDataFlushMu.Unlock()
+}
+
+// FlushQuotaDataDuringShutdown saves the pending rows now and then every
+// second until stop is called. Deployments stop the container with a short
+// timeout, so the process may be killed long before the final save in main.
+func FlushQuotaDataDuringShutdown() (stop func()) {
+	if !common.DataExportEnabled {
+		return func() {}
+	}
+	SaveQuotaDataCache()
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				SaveQuotaDataCache()
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { close(done) }) }
 }
 
 func increaseQuotaData(quotaData *QuotaData) {

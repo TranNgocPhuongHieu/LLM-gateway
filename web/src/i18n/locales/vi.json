@@ -7031,7 +7031,6 @@
     "Tokens per minute in the selected range": "Token mỗi phút trong khoảng đã chọn",
     "RPM (last minute)": "RPM (1 phút qua)",
     "TPM (last minute)": "TPM (1 phút qua)",
-    "Last 24 hours": "24 giờ qua",
     "Avg response time": "Thời gian phản hồi TB",
     "Time to first token": "Chờ token đầu",
     "Generation speed": "Tốc độ sinh"

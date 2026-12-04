@@ -6913,7 +6913,6 @@
     "Tokens per minute in the selected range": "Tokens per minute in the selected range",
     "RPM (last minute)": "RPM (last minute)",
     "TPM (last minute)": "TPM (last minute)",
-    "Last 24 hours": "Last 24 hours",
     "Avg response time": "Avg response time",
     "Time to first token": "Time to first token",
     "Generation speed": "Generation speed"

@@ -32,16 +32,23 @@ import {
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-const PERFORMANCE_WINDOW_HOURS = 24
+/**
+ * Whole hours since local midnight, rounded up. Perf buckets start on whole
+ * hours, so asking for this many hours back returns exactly today's buckets.
+ */
+export function hoursSinceMidnight(now: Date = new Date()): number {
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  return Math.max(1, Math.ceil((now.getTime() - midnight.getTime()) / 3600000))
+}
 
 export function PerformanceOverview() {
   const { t } = useTranslation()
+  const hours = hoursSinceMidnight()
   const metricsQuery = useQuery({
-    queryKey: ['perf-metrics-summary', PERFORMANCE_WINDOW_HOURS],
+    queryKey: ['perf-metrics-summary', hours],
     queryFn: async () =>
-      requireServerSuccess(
-        await getPerfMetricsSummary(PERFORMANCE_WINDOW_HOURS)
-      ),
+      requireServerSuccess(await getPerfMetricsSummary(hours)),
     staleTime: 60 * 1000,
     retry: false,
     meta: { errorToast: false },
@@ -80,7 +87,7 @@ export function PerformanceOverview() {
         <span className='text-xs font-semibold whitespace-nowrap sm:text-sm'>
           {t('Performance health')}
           <span className='text-muted-foreground ml-1.5 font-normal'>
-            · {t('Last 24 hours')}
+            · {t('Today')}
           </span>
         </span>
 

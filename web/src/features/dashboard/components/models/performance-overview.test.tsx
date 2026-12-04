@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { PerformanceOverview } from './performance-overview'
+import { hoursSinceMidnight, PerformanceOverview } from './performance-overview'
 
 const mocks = vi.hoisted(() => ({ summary: vi.fn() }))
 const i18n = vi.hoisted(() => ({
@@ -57,8 +57,8 @@ describe('PerformanceOverview', () => {
     expect(screen.getByText('2,00 s')).toBeTruthy()
     expect(screen.getByText('133,8 token/s')).toBeTruthy()
     expect(screen.getByText('Time to first token')).toBeTruthy()
-    expect(screen.getByText(/Last 24 hours/)).toBeTruthy()
-    expect(mocks.summary).toHaveBeenCalledWith(24)
+    expect(screen.getByText(/Today/)).toBeTruthy()
+    expect(mocks.summary).toHaveBeenCalledWith(hoursSinceMidnight())
   })
 
   it('shows dashes when the window has no requests', async () => {
@@ -72,5 +72,19 @@ describe('PerformanceOverview', () => {
     renderBar()
 
     expect(await screen.findAllByText('—')).toHaveLength(4)
+  })
+})
+
+describe('hoursSinceMidnight', () => {
+  it('rounds up so the first bucket is 00:00 today', () => {
+    expect(hoursSinceMidnight(new Date(2026, 11, 4, 17, 45))).toBe(18)
+  })
+
+  it('is exact on a whole hour', () => {
+    expect(hoursSinceMidnight(new Date(2026, 11, 4, 18, 0, 0))).toBe(18)
+  })
+
+  it('asks for at least one hour right after midnight', () => {
+    expect(hoursSinceMidnight(new Date(2026, 11, 4, 0, 0, 0))).toBe(1)
   })
 })

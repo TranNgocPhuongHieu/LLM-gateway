@@ -19,16 +19,18 @@ describe('elapsedMinutes', () => {
 })
 
 describe('getDashboardRange', () => {
-  it('starts on a whole hour and ends an hour ahead', () => {
-    const now = Date.UTC(2026, 11, 4, 10, 45, 30)
+  it('covers today from local midnight and ends an hour ahead', () => {
+    const now = new Date(2026, 11, 4, 17, 45, 30).getTime()
     expect(getDashboardRange(1, now)).toEqual({
-      startMs: Date.UTC(2026, 11, 3, 10, 0, 0),
-      endMs: Date.UTC(2026, 11, 4, 11, 45, 30),
+      startMs: new Date(2026, 11, 4, 0, 0, 0).getTime(),
+      endMs: now + 3600 * 1000,
     })
   })
 
-  it('spans the requested number of days', () => {
-    const now = Date.UTC(2026, 11, 4, 10, 0, 0)
-    expect(getDashboardRange(7, now).startMs).toBe(Date.UTC(2026, 10, 27, 10, 0, 0))
+  it('counts today as the last of the requested days', () => {
+    const now = new Date(2026, 11, 4, 9, 0, 0).getTime()
+    expect(getDashboardRange(7, now).startMs).toBe(
+      new Date(2026, 10, 28, 0, 0, 0).getTime()
+    )
   })
 })

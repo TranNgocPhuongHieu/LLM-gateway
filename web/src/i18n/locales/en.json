@@ -6905,6 +6905,17 @@
     "Received on Binance but no customer has entered the transaction ID yet.": "Received on Binance but no customer has entered the transaction ID yet.",
     "Assign to user": "Assign to user",
     "Approve": "Approve",
-    "Reject": "Reject"
+    "Reject": "Reject",
+    "Successful requests": "Successful requests",
+    "Credits spent": "Credits spent",
+    "Input + output, excluding Claude cache reads": "Input + output, excluding Claude cache reads",
+    "Requests per minute in the selected range": "Requests per minute in the selected range",
+    "Tokens per minute in the selected range": "Tokens per minute in the selected range",
+    "RPM (last minute)": "RPM (last minute)",
+    "TPM (last minute)": "TPM (last minute)",
+    "Last 24 hours": "Last 24 hours",
+    "Avg response time": "Avg response time",
+    "Time to first token": "Time to first token",
+    "Generation speed": "Generation speed"
   }
 }

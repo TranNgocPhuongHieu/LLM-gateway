@@ -7023,6 +7023,17 @@
     "Received on Binance but no customer has entered the transaction ID yet.": "Đã nhận trên Binance nhưng chưa khách nào nhập mã giao dịch.",
     "Assign to user": "Gán cho user",
     "Approve": "Duyệt",
-    "Reject": "Từ chối"
+    "Reject": "Từ chối",
+    "Successful requests": "Lượt gọi thành công",
+    "Credits spent": "Credit đã tiêu",
+    "Input + output, excluding Claude cache reads": "Đầu vào + đầu ra, chưa gồm cache đọc của Claude",
+    "Requests per minute in the selected range": "Lượt gọi mỗi phút trong khoảng đã chọn",
+    "Tokens per minute in the selected range": "Token mỗi phút trong khoảng đã chọn",
+    "RPM (last minute)": "RPM (1 phút qua)",
+    "TPM (last minute)": "TPM (1 phút qua)",
+    "Last 24 hours": "24 giờ qua",
+    "Avg response time": "Thời gian phản hồi TB",
+    "Time to first token": "Chờ token đầu",
+    "Generation speed": "Tốc độ sinh"
   }
 }

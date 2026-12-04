@@ -140,6 +140,21 @@ export function getDefaultDays(granularity?: TimeGranularity): number {
   return TIME_RANGE_BY_GRANULARITY[getSavedGranularity(granularity)]
 }
 
+const HOUR_MS = 3600 * 1000
+
+/**
+ * Default time range shared by the activity cards, charts and log table: the
+ * last `days` days from a whole hour (quota_data is bucketed hourly), ending
+ * an hour ahead so auto-refreshed log queries keep picking up new requests.
+ */
+export function getDashboardRange(
+  days: number,
+  now: number = Date.now()
+): { startMs: number; endMs: number } {
+  const startMs = Math.floor((now - days * 24 * HOUR_MS) / HOUR_MS) * HOUR_MS
+  return { startMs, endMs: now + HOUR_MS }
+}
+
 export function buildDefaultDashboardFilters(
   preferences: DashboardChartPreferences = getSavedChartPreferences()
 ): DashboardFilters {

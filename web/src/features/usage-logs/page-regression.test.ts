@@ -69,7 +69,7 @@ describe('dashboard usage logs', () => {
   it('renders logs in Activity and binds table hooks to the mounted dashboard route', () => {
     const dashboard = readSource('../dashboard/index.tsx')
     expect(dashboard).toContain(
-      '<DashboardLogsSection filters={modelFilters} tableOnly />'
+      '<DashboardLogsSection filters={effectiveFilters} tableOnly />'
     )
     for (const file of [
       './components/usage-logs-table.tsx',

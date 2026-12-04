@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   current: undefined as Breakdown,
   previous: undefined as Breakdown,
   errors: undefined as number | undefined,
+  previousErrors: undefined as number | undefined,
+  cancelled: undefined as number | undefined,
+  balanceQuota: 500000,
   lowBalance: null as null | { reason: 'runway'; balanceQuota: number; days: number },
   last7DaysQuota: 0 as number | undefined,
   currentStart: 0,
@@ -40,12 +43,28 @@ vi.mock('./use-overview-usage', () => ({
     data: range?.start_timestamp === mocks.currentStart ? mocks.current : mocks.previous,
     isError: false,
   }),
-  useSelfErrorCount: () => ({ data: mocks.errors }),
+  // Log totals include client cancels; the summary reports how many.
+  useSelfErrorCount: (range: { start_timestamp: number } | null) => ({
+    data: range?.start_timestamp === mocks.currentStart ? mocks.errors : mocks.previousErrors,
+  }),
+  useSelfErrorSummary: (range: { start_timestamp: number } | null) => ({
+    data:
+      range?.start_timestamp === mocks.currentStart
+        ? mocks.cancelled === undefined
+          ? undefined
+          : { total: 0, truncated: false, categories: [], cancelled: mocks.cancelled }
+        : { total: 0, truncated: false, categories: [], cancelled: 0 },
+  }),
   useSpendKpiQueries: () => ({ last7DaysQuota: mocks.last7DaysQuota }),
 }))
-vi.mock('./low-balance-banner', () => ({ useLowBalance: () => mocks.lowBalance }))
+vi.mock('./low-balance-banner', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./low-balance-banner')>()),
+  useLowBalance: () => mocks.lowBalance,
+}))
 vi.mock('@/stores/auth-store', () => {
-  const state = () => ({ auth: { user: { id: 1, role: 1, quota: 500000 }, session: { sid: 's' } } })
+  const state = () => ({
+    auth: { user: { id: 1, role: 1, quota: mocks.balanceQuota }, session: { sid: 's' } },
+  })
   return {
     useAuthStore: Object.assign(
       (selector: (value: ReturnType<typeof state>) => unknown) => selector(state()),
@@ -64,6 +83,9 @@ beforeEach(() => {
   mocks.current = { total: { quota: 300000, count: 90, token_used: 0 } }
   mocks.previous = { total: { quota: 200000, count: 60, token_used: 0 } }
   mocks.errors = 10
+  mocks.previousErrors = 20
+  mocks.cancelled = 0
+  mocks.balanceQuota = 500000
   mocks.lowBalance = null
   mocks.last7DaysQuota = 700000
 })
@@ -87,11 +109,12 @@ describe('SummaryCards', () => {
   it('compares spend and requests with the previous period', () => {
     render(<SummaryCards range={range} />)
 
-    // 300,000 vs 200,000 quota and 90 vs 60 successful requests: both +50%.
-    const badges = screen.getAllByText(/^▲ 50/)
-    expect(badges).toHaveLength(2)
+    // 300,000 vs 200,000 quota: +50%.
+    const spend = screen.getByText(/^▲ 50/)
     // Spending more is not shown as good or bad news.
-    expect(badges[0].className).toContain('text-muted-foreground')
+    expect(spend.className).toContain('text-muted-foreground')
+    // Requests count errors in both periods: 90+10 vs 60+20 is +25%.
+    expect(screen.getByText(/^▲ 25/)).toBeTruthy()
   })
 
   it('flags an error rate above 5%', () => {
@@ -100,6 +123,32 @@ describe('SummaryCards', () => {
     const rate = screen.getByText(/^Error rate 10/)
     expect(rate.className).toContain('text-destructive')
     expect(rate.textContent).toContain('10 errors')
+  })
+
+  it('leaves the client\'s own cancels out of requests and the error rate', () => {
+    // 14 error logs, 4 of them cancelled by the client.
+    mocks.errors = 14
+    mocks.cancelled = 4
+    render(<SummaryCards range={range} />)
+
+    expect(screen.getByText('100')).toBeTruthy()
+    const rate = screen.getByText(/^Error rate 10/)
+    expect(rate.textContent).toContain('10 errors')
+    expect(screen.getByText('4 cancelled by your app, not counted as errors')).toBeTruthy()
+  })
+
+  it('hides the cancel note when there are none', () => {
+    render(<SummaryCards range={range} />)
+
+    expect(screen.queryByText(/cancelled by your app/)).toBeNull()
+  })
+
+  it('shows a small balance with two decimals, as the low-balance banner does', () => {
+    // 0.0337 credit at 500,000/26 quota per credit.
+    mocks.balanceQuota = 648
+    render(<SummaryCards range={range} />)
+
+    expect(screen.getByText(/^0[.,]03/)).toBeTruthy()
   })
 
   it('shows the runway from recent spending and no separate low-balance label', () => {

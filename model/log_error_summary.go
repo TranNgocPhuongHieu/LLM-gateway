@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
+	"gorm.io/gorm"
 )
 
 // errorSummaryRowLimit caps how many of the caller's newest error rows are
@@ -149,6 +150,9 @@ type ErrorSummary struct {
 	Total      int                    `json:"total"`
 	Truncated  bool                   `json:"truncated"`
 	Categories []ErrorSummaryCategory `json:"categories"`
+	// Cancelled is the exact number of client cancels in the range, not capped
+	// at errorSummaryRowLimit, so callers can leave them out of error rates.
+	Cancelled int64 `json:"cancelled"`
 }
 
 // GetUserErrorSummary classifies one user's terminal error logs in
@@ -184,13 +188,15 @@ func getErrorSummary(userId *int, startTimestamp int64, endTimestamp int64, excl
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
 	}
-	tx := LOG_DB.Model(&Log{}).
-		Select("content, model_name, created_at").
-		Where("type = ? and created_at >= ? and created_at <= ?", LogTypeError, startTimestamp, endTimestamp)
-	if userId != nil {
-		tx = tx.Where("user_id = ?", *userId)
+	scope := func() *gorm.DB {
+		tx := LOG_DB.Model(&Log{}).
+			Where("type = ? and created_at >= ? and created_at <= ?", LogTypeError, startTimestamp, endTimestamp)
+		if userId != nil {
+			tx = tx.Where("user_id = ?", *userId)
+		}
+		return hideIntermediateRelayErrors(excludeUserIDs(tx, excludeIDs), "")
 	}
-	tx = hideIntermediateRelayErrors(excludeUserIDs(tx, excludeIDs), "")
+	tx := scope().Select("content, model_name, created_at, other")
 
 	var rows []*Log
 	if err := tx.Order(order).Limit(errorSummaryRowLimit + 1).Find(&rows).Error; err != nil {
@@ -202,14 +208,30 @@ func getErrorSummary(userId *int, startTimestamp int64, endTimestamp int64, excl
 		rows = rows[:errorSummaryRowLimit]
 	}
 
+	cancelledSQL, cancelledArgs := clientCancelSQL()
+	var cancelled int64
+	if err := scope().Where(cancelledSQL, cancelledArgs...).Count(&cancelled).Error; err != nil {
+		common.SysError("failed to count client cancels: " + err.Error())
+		return nil, errors.New("failed to query error logs")
+	}
+
 	summary := &ErrorSummary{
 		Total:      len(rows),
 		Truncated:  truncated,
 		Categories: make([]ErrorSummaryCategory, 0),
+		Cancelled:  cancelled,
 	}
 	indexByCategory := make(map[string]int)
 	for _, row := range rows {
 		category := classifyErrorLogContent(row.Content)
+		if isClientCancelLog(row.Content, row.Other) {
+			category = errorCategoryClientCancelled
+		} else if category == errorCategoryClientCancelled {
+			// The content rules ignore case and the shared rule does not (like
+			// SQL LIKE); a case variant stays a server error so this group
+			// always equals Cancelled.
+			category = errorCategoryServerError
+		}
 		idx, ok := indexByCategory[category]
 		if !ok {
 			// Rows are newest first, so the first row seen per category holds

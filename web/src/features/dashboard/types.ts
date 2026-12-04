@@ -310,6 +310,8 @@ export interface SelfErrorSummaryData {
   total: number
   truncated: boolean
   categories: SelfErrorCategoryItem[]
+  // Exact number of client cancels in the range (not capped like categories).
+  cancelled?: number
 }
 
 // System-wide summary for the super admin Overview (GET /api/data/admin_summary).

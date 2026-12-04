@@ -28,7 +28,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { VND_PER_CREDIT } from './credit-vnd'
 import { KpiChange } from './kpi-change'
-import { useLowBalance } from './low-balance-banner'
+import { BALANCE_CREDIT_FORMAT, useLowBalance } from './low-balance-banner'
 import {
   averageDailyQuota,
   percentChange,
@@ -38,11 +38,13 @@ import {
   previousComparableRange,
   toUnixRange,
   type TimeRange,
+  type UnixRange,
 } from './overview-time-range'
 import {
   useCurrentMinute,
   useSelfBreakdown,
   useSelfErrorCount,
+  useSelfErrorSummary,
   useSpendKpiQueries,
 } from './use-overview-usage'
 
@@ -96,7 +98,8 @@ export function SummaryCards(props: { range: TimeRange | null }) {
   )
   const current = useSelfBreakdown(unixRange, 'model')
   const previous = useSelfBreakdown(previousUnixRange, 'model')
-  const errors = useSelfErrorCount(unixRange)
+  const errors = useCustomerErrors(unixRange)
+  const previousErrors = useCustomerErrors(previousUnixRange)
   // While the low-balance banner shows, it carries the runway and Top up.
   const lowBalance = useLowBalance()
   const recent = useSpendKpiQueries(now)
@@ -121,10 +124,13 @@ export function SummaryCards(props: { range: TimeRange | null }) {
   // Undefined data means the request is pending or failed; never show zero.
   const spendQuota = current.data?.total.quota
   const successCount = current.data?.total.count
-  const errorCount = errors.data
+  const errorCount = errors.errors
   const requestCount =
     successCount === undefined ? undefined : successCount + (errorCount ?? 0)
-  const previousRequests = previous.data?.total.count
+  const previousRequests =
+    previous.data === undefined || previousErrors.errors === undefined
+      ? undefined
+      : previous.data.total.count + previousErrors.errors
   const errorRate =
     requestCount && errorCount !== undefined
       ? (errorCount / requestCount) * 100
@@ -136,10 +142,7 @@ export function SummaryCards(props: { range: TimeRange | null }) {
     <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-3'>
       <KpiCard
         label={t('Credit remaining')}
-        value={formatQuotaWithCredit(balanceQuota, {
-          compact: true,
-          abbreviate: false,
-        })}
+        value={formatQuotaWithCredit(balanceQuota, BALANCE_CREDIT_FORMAT)}
       >
         <div className='text-muted-foreground text-xs tabular-nums'>
           ≈ {formatNumber(balanceVnd, locale)} VND
@@ -184,8 +187,8 @@ export function SummaryCards(props: { range: TimeRange | null }) {
           requestCount === undefined ? '—' : formatNumber(requestCount, locale)
         }
         change={
-          successCount !== undefined && previousRequests !== undefined
-            ? percentChange(successCount, previousRequests)
+          requestCount !== undefined && previousRequests !== undefined
+            ? percentChange(requestCount, previousRequests)
             : null
         }
       >
@@ -201,7 +204,28 @@ export function SummaryCards(props: { range: TimeRange | null }) {
           {errorCount !== undefined &&
             ` · ${t('{{count}} errors', { count: formatNumber(errorCount, locale) })}`}
         </div>
+        {(errors.cancelled ?? 0) > 0 && (
+          <div className='text-muted-foreground text-xs tabular-nums'>
+            {t('{{value}} cancelled by your app, not counted as errors', {
+              value: formatNumber(errors.cancelled ?? 0, locale),
+            })}
+          </div>
+        )}
       </KpiCard>
     </div>
   )
+}
+
+// The customer's final errors without the requests their own app cancelled:
+// a cancel is the client's choice, not a failure, as on the admin Overview.
+// Undefined while either query is pending or failed.
+function useCustomerErrors(range: UnixRange | null): {
+  errors?: number
+  cancelled?: number
+} {
+  const total = useSelfErrorCount(range)
+  const summary = useSelfErrorSummary(range)
+  if (total.data === undefined || summary.data === undefined) return {}
+  const cancelled = Math.min(summary.data.cancelled ?? 0, total.data)
+  return { errors: total.data - cancelled, cancelled }
 }

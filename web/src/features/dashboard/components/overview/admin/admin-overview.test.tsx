@@ -326,6 +326,26 @@ describe('AdminOverview', () => {
     )
   })
 
+  it('lists client cancels apart from system errors', async () => {
+    mocks.errorSummary.mockResolvedValue({
+      success: true,
+      data: {
+        total: 9,
+        truncated: false,
+        cancelled: 7,
+        categories: [
+          { category: 'client_cancelled', count: 7, last_at: 1_700_000_000, model_name: 'gpt-4o' },
+          { category: 'insufficient_balance', count: 2, last_at: 1_700_000_000, model_name: 'gpt-4o' },
+        ],
+      },
+    })
+    renderOverview()
+
+    expect(await screen.findByText('Insufficient balance')).toBeTruthy()
+    expect(screen.queryByText('Cancelled by the client')).toBeNull()
+    expect(screen.getByText('7 cancelled by clients, not counted as errors')).toBeTruthy()
+  })
+
   it('drops the duplicate distribution chart and the models link', async () => {
     renderOverview()
 

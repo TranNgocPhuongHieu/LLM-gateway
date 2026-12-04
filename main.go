@@ -199,7 +199,9 @@ func main() {
 	sig := <-quit
 	controller.ServingReady.Store(false)
 	common.SysLog(fmt.Sprintf("received signal: %v, shutting down...", sig))
+	stopQuotaDataFlush := model.FlushQuotaDataDuringShutdown()
 	shutdownGateway(srv, func() { stopSepay(); stopBinance() }, &paymentWorkers)
+	stopQuotaDataFlush()
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()

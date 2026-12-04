@@ -278,7 +278,7 @@ export function RecentUsagePanel(
                             : "bg-emerald-500/15 text-emerald-400",
                         )}
                       >
-                        {t(isError ? "Error" : log.type === 2 ? "Consume" : "Other")}
+                        {t(isError ? "Error" : log.type === 2 ? "Success" : "Other")}
                       </span>
                     </td>
                   </tr>

@@ -24,7 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getLocalizedSystemName } from '@/lib/branding'
-import { DEFAULT_LOGO, getBustedAssetUrl } from '@/lib/constants'
+import { DEFAULT_LOGO, SUPPORT_TELEGRAM_URL, getBustedAssetUrl } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 
 interface FooterLink {
@@ -46,7 +46,7 @@ interface FooterProps {
 }
 
 export function SupportTelegram() {
-  return <a href='https://t.me/tranhieu1310' target='_blank' rel='noopener noreferrer' aria-label='Hỗ trợ qua Telegram' title='Hỗ trợ qua Telegram' className='inline-flex size-11 items-center justify-center rounded-lg border border-[#2b2e35] text-[#8f9bff]'><Send className='size-5' /></a>
+  return <a href={SUPPORT_TELEGRAM_URL} target='_blank' rel='noopener noreferrer' aria-label='Hỗ trợ qua Telegram' title='Hỗ trợ qua Telegram' className='inline-flex size-11 items-center justify-center rounded-lg border border-[#2b2e35] text-[#8f9bff]'><Send className='size-5' /></a>
 }
 
 function FooterLinkItem(props: { link: FooterLink }) {
@@ -231,7 +231,7 @@ export function Footer(props: FooterProps) {
           </div>
           <div className='flex items-center gap-3'>
             <ProjectAttribution currentYear={currentYear} />
-            <a href='https://t.me/tranhieu1310' target='_blank' rel='noopener noreferrer' aria-label='Hỗ trợ qua Telegram' title='Hỗ trợ qua Telegram' className='inline-flex size-11 items-center justify-center rounded-lg border border-[#2b2e35] text-[#8f9bff] transition-colors hover:bg-muted'>
+            <a href={SUPPORT_TELEGRAM_URL} target='_blank' rel='noopener noreferrer' aria-label='Hỗ trợ qua Telegram' title='Hỗ trợ qua Telegram' className='inline-flex size-11 items-center justify-center rounded-lg border border-[#2b2e35] text-[#8f9bff] transition-colors hover:bg-muted'>
               <Send className='size-5' />
             </a>
           </div>

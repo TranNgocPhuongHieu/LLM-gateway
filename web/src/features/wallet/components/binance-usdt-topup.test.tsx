@@ -90,7 +90,10 @@ describe("USDT checkout", () => {
     await submit("0xabc");
 
     expect((await screen.findByTestId("usdt-claim-result")).textContent).toBe(
-      "Waiting for administrator approval50 USDT → +1.495 crediton-chain transaction requires administrator approval",
+      "Waiting for administrator approval50 USDT → +1.495 crediton-chain transaction requires administrator approvalTelegram @tranhieu1310",
+    );
+    expect(screen.getByRole("link", { name: "Telegram @tranhieu1310" }).getAttribute("href")).toBe(
+      "https://t.me/tranhieu1310",
     );
     expect(onPaid).not.toHaveBeenCalled();
   });
@@ -126,5 +129,30 @@ describe("USDT checkout", () => {
     expect(mocks.post).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId("usdt-claim-result").textContent).toBe("Credit added10 USDT → +260 credit");
     expect(onPaid).toHaveBeenCalledTimes(1);
+  });
+
+  it("points to Telegram support once automatic re-checks give up", async () => {
+    mocks.get.mockResolvedValue(topupInfo);
+    mocks.post.mockResolvedValue({ data: { success: true, data: { status: "not_found" } } });
+    render(<BinanceUsdtTopup onPaid={() => {}} />);
+    await screen.findByTestId("qr");
+    vi.useFakeTimers();
+    await act(async () => {
+      await submit("412345678");
+    });
+    expect(screen.queryByRole("link", { name: "Telegram @tranhieu1310" })).toBeNull();
+    // Each re-check re-arms the next timer after React re-renders.
+    for (let i = 0; i < 20; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15000);
+      });
+    }
+    expect(mocks.post).toHaveBeenCalledTimes(21);
+    expect(screen.getByTestId("usdt-claim-result").textContent).toBe(
+      "Still not found. Check the transaction ID, or send it to the admin for support.Telegram @tranhieu1310",
+    );
+    expect(screen.getByRole("link", { name: "Telegram @tranhieu1310" }).getAttribute("href")).toBe(
+      "https://t.me/tranhieu1310",
+    );
   });
 });

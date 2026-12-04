@@ -27,6 +27,10 @@ export const FAVICON_CONTENT_HASH = '1af31875'
 export const DEFAULT_LOGO = `/logo.png?v=${LOGO_CONTENT_HASH}`
 export const DEFAULT_FAVICON = `/favicon.ico?v=${FAVICON_CONTENT_HASH}`
 
+// Owner's Telegram account for customer support (footer and wallet top-ups).
+export const SUPPORT_TELEGRAM_HANDLE = 'tranhieu1310'
+export const SUPPORT_TELEGRAM_URL = `https://t.me/${SUPPORT_TELEGRAM_HANDLE}`
+
 /**
  * Ensures asset URLs like /logo.png and /favicon.ico receive cache-busting version params.
  */

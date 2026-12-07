@@ -32,6 +32,7 @@ func GetAllQuotaDates(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
 	username := c.Query("username")
+	model.FlushQuotaDataForRead()
 	dates, err := model.GetAllQuotaDates(startTimestamp, endTimestamp, username, c.Query("exclude_internal") == "true")
 	if err != nil {
 		common.ApiError(c, err)
@@ -51,6 +52,7 @@ func GetAllQuotaDates(c *gin.Context) {
 func GetQuotaDatesByUser(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	model.FlushQuotaDataForRead()
 	dates, err := model.GetQuotaDataGroupByUser(startTimestamp, endTimestamp)
 	if err != nil {
 		common.ApiError(c, err)
@@ -78,6 +80,7 @@ func GetUserQuotaDates(c *gin.Context) {
 		})
 		return
 	}
+	model.FlushQuotaDataForRead()
 	dates, err := model.GetQuotaDataByUserId(userId, startTimestamp, endTimestamp)
 	if err != nil {
 		common.ApiError(c, err)
@@ -100,6 +103,7 @@ func GetAllFlowQuotaDates(c *gin.Context) {
 		return
 	}
 	username := c.Query("username")
+	model.FlushQuotaDataForRead()
 	dates, err := model.GetFlowQuotaData(startTimestamp, endTimestamp, username, 0, c.GetInt("role"), c.Query("exclude_internal") == "true")
 	if err != nil {
 		common.ApiError(c, err)
@@ -126,6 +130,7 @@ func GetUserFlowQuotaDates(c *gin.Context) {
 		})
 		return
 	}
+	model.FlushQuotaDataForRead()
 	dates, err := model.GetFlowQuotaData(startTimestamp, endTimestamp, "", userId, common.RoleCommonUser, false)
 	if err != nil {
 		common.ApiError(c, err)
@@ -168,6 +173,7 @@ func GetUserUsageBreakdown(c *gin.Context) {
 		common.ApiErrorMsg(c, "invalid group_by")
 		return
 	}
+	model.FlushQuotaDataForRead()
 	breakdown, err := model.GetUserUsageBreakdown(userId, startTimestamp, endTimestamp, groupBy)
 	if err != nil {
 		common.ApiError(c, err)

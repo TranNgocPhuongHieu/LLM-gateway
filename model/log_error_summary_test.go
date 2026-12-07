@@ -142,3 +142,54 @@ func TestGetUserErrorSummaryTruncatesAtCap(t *testing.T) {
 		t.Fatalf("truncation must keep the newest rows: %+v", summary.Categories)
 	}
 }
+
+// The client-cancel group must count the same rows as the admin KPI
+// (clientCancelSQL), including cancels whose message was not rewritten.
+func TestErrorSummaryGroupsClientCancelsLikeTheKPI(t *testing.T) {
+	db := setupSelfUsageTestDB(t)
+	other := func(fields map[string]any) string {
+		fields["request_final"] = true
+		encoded, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded)
+	}
+	rows := []Log{
+		{UserId: 1, Type: LogTypeError, CreatedAt: 1000, ModelName: "claude", Content: "status_code=499, client closed the request after 40s while the upstream was answering (3 events received)", Other: other(map[string]any{"request_cancelled": true, "cancel_cause": "client"})},
+		// Cancelled while the upstream request was being sent: no cause, and
+		// the message still reads as an upstream failure.
+		{UserId: 1, Type: LogTypeError, CreatedAt: 1100, ModelName: "claude", Content: "status_code=500, upstream error: do request failed", Other: other(map[string]any{"request_cancelled": true})},
+		// The upstream's failures are not client cancels.
+		{UserId: 1, Type: LogTypeError, CreatedAt: 1200, ModelName: "claude", Content: "status_code=504, upstream sent no response within 90s; the client gave up", Other: other(map[string]any{"request_cancelled": true, "cancel_cause": "upstream_no_response"})},
+		{UserId: 1, Type: LogTypeError, CreatedAt: 1300, ModelName: "claude", Content: "status_code=500, generation timed out", Other: other(map[string]any{"request_cancelled": true, "error_type": "claude_error"})},
+		{UserId: 1, Type: LogTypeError, CreatedAt: 1400, ModelName: "claude", Content: "status_code=500, boom", Other: other(map[string]any{})},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	summary, err := GetUserErrorSummary(1, 500, 5000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, category := range summary.Categories {
+		counts[category.Category] = category.Count
+	}
+	if summary.Cancelled != 2 || counts["client_cancelled"] != 2 {
+		t.Fatalf("cancelled = %d, group = %d, want 2 and 2 (%+v)", summary.Cancelled, counts["client_cancelled"], summary.Categories)
+	}
+	if counts["upstream_no_response"] != 1 || counts["server_error"] != 2 {
+		t.Fatalf("other groups wrong: %+v", summary.Categories)
+	}
+
+	var kpi int64
+	cancelledSQL, args := clientCancelSQL()
+	if err := db.Model(&Log{}).Where("user_id = ?", 1).Where(cancelledSQL, args...).Count(&kpi).Error; err != nil {
+		t.Fatal(err)
+	}
+	if kpi != summary.Cancelled {
+		t.Fatalf("KPI rule counts %d cancels, error summary %d", kpi, summary.Cancelled)
+	}
+}

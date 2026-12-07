@@ -8,7 +8,7 @@ import { formatTimestampToDate, formatNumber } from '@/lib/format'
 import { resolveAppLocale } from '@/lib/currency'
 import { cn } from '@/lib/utils'
 
-import type { SelfErrorCategoryItem } from '../../types'
+import type { SelfErrorCategoryItem, SelfErrorSummaryData } from '../../types'
 import { toUnixRange, type TimeRange } from './overview-time-range'
 import { useSelfErrorSummary } from './use-overview-usage'
 
@@ -91,6 +91,23 @@ export function getErrorCategoryCopy(
   }
 }
 
+const CLIENT_CANCELLED = 'client_cancelled'
+
+// Client cancels are the caller's choice, not failures: the KPIs leave them
+// out, so the error lists show them apart. `cancelled` is the exact count
+// when the server sends it; the grouped count may stop at the row cap.
+export function splitClientCancels(data: SelfErrorSummaryData | undefined): {
+  errors: SelfErrorCategoryItem[]
+  cancelled: number
+} {
+  const categories = data?.categories ?? []
+  const grouped = categories.find((item) => item.category === CLIENT_CANCELLED)
+  return {
+    errors: categories.filter((item) => item.category !== CLIENT_CANCELLED),
+    cancelled: data?.cancelled ?? grouped?.count ?? 0,
+  }
+}
+
 export function RecentErrorsCard(props: { range: TimeRange | null }) {
   const { t, i18n } = useTranslation()
   const locale = resolveAppLocale(i18n.resolvedLanguage || i18n.language)
@@ -99,7 +116,7 @@ export function RecentErrorsCard(props: { range: TimeRange | null }) {
     [props.range]
   )
   const query = useSelfErrorSummary(unixRange)
-  const categories: SelfErrorCategoryItem[] = query.data?.categories ?? []
+  const { errors: categories, cancelled } = splitClientCancels(query.data)
 
   let body: React.ReactNode
   if (!props.range) {
@@ -163,6 +180,16 @@ export function RecentErrorsCard(props: { range: TimeRange | null }) {
         </p>
       </div>
       <div className='mt-3'>{body}</div>
+      {query.data && cancelled > 0 && (
+        <div className='text-muted-foreground mt-3 flex flex-col gap-0.5 border-t pt-3 text-xs'>
+          <span className='tabular-nums'>
+            {t('{{value}} cancelled by your app, not counted as errors', {
+              value: formatNumber(cancelled, locale),
+            })}
+          </span>
+          <span>{getErrorCategoryCopy(CLIENT_CANCELLED, t).hint}</span>
+        </div>
+      )}
       {query.data?.truncated && (
         <p className={cn('text-muted-foreground mt-3 text-xs')}>
           {t('Showing the most recent errors only; older errors are not counted.')}

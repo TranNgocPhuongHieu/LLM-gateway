@@ -100,6 +100,13 @@ describe("dashboard usage and settled balance", () => {
     );
   });
 
+  it("labels a settled request as a success, not with the internal log type", async () => {
+    mount();
+    expect((await screen.findAllByText("model-test")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Success").some((node) => node.tagName === "SPAN")).toBe(true);
+    expect(screen.queryByText("Consume")).toBeNull();
+  });
+
   it("allows only the owner role to see channel and global logs", async () => {
     mount(100);
     expect((await screen.findAllByText("model-test")).length).toBeGreaterThan(0);

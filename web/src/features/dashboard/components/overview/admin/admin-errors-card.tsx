@@ -5,9 +5,8 @@ import { resolveAppLocale } from '@/lib/currency'
 import { formatNumber, formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import type { SelfErrorCategoryItem } from '../../../types'
 import { toUnixRange, type TimeRange } from '../overview-time-range'
-import { getErrorCategoryCopy } from '../recent-errors-card'
+import { getErrorCategoryCopy, splitClientCancels } from '../recent-errors-card'
 import { useAdminErrorSummary } from './use-admin-overview'
 
 // System-wide error causes. Customer fix hints (top up, raise key quota) do not
@@ -23,7 +22,7 @@ export function AdminErrorsCard(props: {
     [props.range]
   )
   const query = useAdminErrorSummary(unixRange, props.excludeInternal)
-  const categories: SelfErrorCategoryItem[] = query.data?.categories ?? []
+  const { errors: categories, cancelled } = splitClientCancels(query.data)
 
   let body: React.ReactNode
   if (!props.range) {
@@ -78,6 +77,13 @@ export function AdminErrorsCard(props: {
         </p>
       </div>
       <div className='mt-3'>{body}</div>
+      {query.data && cancelled > 0 && (
+        <p className='text-muted-foreground mt-3 border-t pt-3 text-xs tabular-nums'>
+          {t('{{value}} cancelled by clients, not counted as errors', {
+            value: formatNumber(cancelled, locale),
+          })}
+        </p>
+      )}
       {query.data?.truncated && (
         <p
           role='note'

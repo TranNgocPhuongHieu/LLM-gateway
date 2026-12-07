@@ -150,6 +150,8 @@ func QuerySummaryAll(hours int, groups []string) (SummaryAllResult, error) {
 			requestCount:   row.RequestCount,
 			successCount:   row.SuccessCount,
 			totalLatencyMs: row.TotalLatencyMs,
+			ttftSumMs:      row.TtftSumMs,
+			ttftCount:      row.TtftCount,
 			outputTokens:   row.OutputTokens,
 			generationMs:   row.GenerationMs,
 		}
@@ -200,7 +202,28 @@ func QuerySummaryAll(hours int, groups []string) (SummaryAllResult, error) {
 		return models[i].RequestCount > models[j].RequestCount
 	})
 
-	return SummaryAllResult{Models: models}, nil
+	return SummaryAllResult{Models: models, Overall: summarizeOverall(totals)}, nil
+}
+
+// summarizeOverall sums every model's counters before dividing.
+func summarizeOverall(totals map[string]counters) SummaryOverall {
+	var all counters
+	for _, total := range totals {
+		all.requestCount += total.requestCount
+		all.successCount += total.successCount
+		all.totalLatencyMs += total.totalLatencyMs
+		all.ttftSumMs += total.ttftSumMs
+		all.ttftCount += total.ttftCount
+		all.outputTokens += total.outputTokens
+		all.generationMs += total.generationMs
+	}
+	return SummaryOverall{
+		RequestCount: all.requestCount,
+		SuccessRate:  math.Round(successRate(all)*100) / 100,
+		AvgLatencyMs: avg(all.totalLatencyMs, all.requestCount),
+		AvgTtftMs:    avg(all.ttftSumMs, all.ttftCount),
+		AvgTps:       math.Round(avgTps(all)*100) / 100,
+	}
 }
 
 func mergeModelTotals(totals map[string]counters, modelName string, value counters) {

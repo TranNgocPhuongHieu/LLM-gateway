@@ -61,8 +61,20 @@ type ModelSummary struct {
 	RequestCount        int64              `json:"-"`
 }
 
+// SummaryOverall weights every request equally across models, so a model
+// with a handful of requests cannot pull the totals the way a per-model
+// average would.
+type SummaryOverall struct {
+	RequestCount int64   `json:"request_count"`
+	SuccessRate  float64 `json:"success_rate"`
+	AvgLatencyMs int64   `json:"avg_latency_ms"`
+	AvgTtftMs    int64   `json:"avg_ttft_ms"`
+	AvgTps       float64 `json:"avg_tps"`
+}
+
 type SummaryAllResult struct {
-	Models []ModelSummary `json:"models"`
+	Models  []ModelSummary `json:"models"`
+	Overall SummaryOverall `json:"overall"`
 }
 
 type bucketKey struct {

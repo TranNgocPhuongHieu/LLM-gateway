@@ -69,7 +69,7 @@ describe('dashboard usage logs', () => {
   it('renders logs in Activity and binds table hooks to the mounted dashboard route', () => {
     const dashboard = readSource('../dashboard/index.tsx')
     expect(dashboard).toContain(
-      '<DashboardLogsSection filters={modelFilters} tableOnly />'
+      '<DashboardLogsSection filters={effectiveFilters} tableOnly />'
     )
     for (const file of [
       './components/usage-logs-table.tsx',
@@ -101,5 +101,21 @@ describe('dashboard usage logs', () => {
     expect(resolveLogsViewAccess(ROLE.ADMIN, 'all')).toBe('self')
     expect(resolveLogsViewAccess(ROLE.SUPER_ADMIN, 'all')).toBe('root')
     expect(resolveLogsViewAccess(ROLE.SUPER_ADMIN, 'self')).toBe('self')
+  })
+
+  it('shares the Activity default range without writing it into the URL', () => {
+    const dashboard = readSource('../dashboard/index.tsx')
+    expect(dashboard).toContain('<UsageLogsProvider defaultTimeRange=')
+    expect(dashboard).not.toContain('useEffect')
+
+    for (const file of [
+      './components/usage-logs-table.tsx',
+      './components/common-logs-stats.tsx',
+      './components/common-logs-filter-bar.tsx',
+    ]) {
+      const source = readSource(file)
+      expect(source).toContain('const searchParams = useLogsSearch()')
+      expect(source).not.toContain('const searchParams = route.useSearch()')
+    }
   })
 })

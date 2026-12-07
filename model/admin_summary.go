@@ -1,6 +1,8 @@
 package model
 
 import (
+	"strings"
+
 	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
 	"gorm.io/gorm"
 )
@@ -269,15 +271,42 @@ func adminLogOtherColumn() string {
 	return "other"
 }
 
-// clientCancelSQL matches final error rows the client ended itself: cancelled
-// requests whose cancel_cause is not an upstream failure (controller/relay.go
-// writes "client", "upstream_no_response" or "upstream_error"). Rows written
-// before cancel_cause existed have none; an upstream error event
-// (claude_error) among them is still the upstream's failure.
+// Markers of a client cancel. controller/relay.go flags cancelled requests in
+// other and names the cause ("client", "upstream_no_response" or
+// "upstream_error"); rows written before cancel_cause existed have none, and
+// an upstream error event (claude_error) among them is still the upstream's
+// failure. The content phrases are the classified cancel messages, which
+// older rows may carry without the flags.
+const (
+	clientCancelFlag          = `"request_cancelled":true`
+	clientCancelUpstreamCause = `"cancel_cause":"upstream_`
+	clientCancelClaudeError   = `"error_type":"claude_error"`
+	clientCancelClosedPhrase  = "client closed the request"
+	clientCancelLegacyPhrase  = "client request canceled"
+)
+
+// clientCancelSQL matches final error rows the client ended itself. It is the
+// SQL form of isClientCancelLog; the KPIs and the error groups use the same
+// rule so their counts agree.
 func clientCancelSQL() (string, []any) {
 	other := "COALESCE(" + adminLogOtherColumn() + ", '')"
-	return "(type = ? AND " + other + " LIKE ? AND " + other + " NOT LIKE ? AND " + other + " NOT LIKE ?)",
-		[]any{LogTypeError, `%"request_cancelled":true%`, `%"cancel_cause":"upstream_%`, `%"error_type":"claude_error"%`}
+	content := "COALESCE(content, '')"
+	return "(type = ? AND ((" + other + " LIKE ? AND " + other + " NOT LIKE ? AND " + other + " NOT LIKE ?) OR " +
+			content + " LIKE ? OR " + content + " LIKE ?))",
+		[]any{LogTypeError,
+			"%" + clientCancelFlag + "%", "%" + clientCancelUpstreamCause + "%", "%" + clientCancelClaudeError + "%",
+			"%" + clientCancelClosedPhrase + "%", "%" + clientCancelLegacyPhrase + "%"}
+}
+
+// isClientCancelLog reports whether an error row's content and other mark a
+// client cancel, exactly as clientCancelSQL does.
+func isClientCancelLog(content string, other string) bool {
+	if strings.Contains(content, clientCancelClosedPhrase) || strings.Contains(content, clientCancelLegacyPhrase) {
+		return true
+	}
+	return strings.Contains(other, clientCancelFlag) &&
+		!strings.Contains(other, clientCancelUpstreamCause) &&
+		!strings.Contains(other, clientCancelClaudeError)
 }
 
 // getAdminRequestSummary counts final customer-visible outcomes: successful

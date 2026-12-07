@@ -6,12 +6,14 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { getFlowQuotaDates } from '@/features/dashboard/api'
 import type { AdminUserRequestStat } from '@/features/dashboard/types'
-import { formatQuotaWithCredit } from '@/lib/currency'
+import { formatQuotaWithCredit, resolveAppLocale } from '@/lib/currency'
+import { formatNumber, formatPercent } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { useAdminSummary } from './admin/use-admin-overview'
 import { toUnixRange, type TimeRange } from './overview-time-range'
+import { formatShare } from './spend-breakdown-card'
 
 const LIMIT_OPTIONS = [5, 10, 20] as const
 
@@ -22,13 +24,17 @@ function formatCredits(quota: number): string {
   return formatQuotaWithCredit(quota, CREDIT_FORMAT)
 }
 
+const SUCCESS_RATE_GOOD_PERCENT = 95
+const SUCCESS_RATE_WARN_PERCENT = 90
+
 // Follows the Overview range picker; excludeInternal hides admin and root
 // accounts like the rest of the admin Overview.
 export function AdminUsageTrackingCard(props: {
   range: TimeRange | null
   excludeInternal?: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = resolveAppLocale(i18n.resolvedLanguage || i18n.language)
   const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
   const canView = role >= ROLE.SUPER_ADMIN
   const [limit, setLimit] = useState<number>(10)
@@ -144,7 +150,13 @@ export function AdminUsageTrackingCard(props: {
           </div>
         ) : (
           <ol className='flex flex-col gap-2.5'>
-            {chartRows.map((row, index) => (
+            {chartRows.map((row, index) => {
+              const stat = row.userId === undefined ? undefined : outcomesByUser.get(row.userId)
+              // Counted requests (successes and errors, client cancels left
+              // out) like the Requests KPI. Usage rows only hold billed
+              // successes, so they are the fallback until the summary loads.
+              const requests = stat ? stat.total : row.requests
+              return (
               <li key={row.name} className='flex flex-col gap-1'>
                 <div className='flex items-baseline justify-between gap-3 text-sm'>
                   <span className='flex min-w-0 items-baseline gap-2'>
@@ -154,14 +166,12 @@ export function AdminUsageTrackingCard(props: {
                   <span className='shrink-0 text-right tabular-nums'>
                     {formatCredits(row.quota)}
                     <span className='text-muted-foreground ml-2 text-xs'>
-                      {t('{{count}} req', { count: row.requests.toLocaleString() })}
-                      {totalQuota > 0 ? ` · ${Math.round((row.quota / totalQuota) * 100)}%` : ''}
+                      {t('{{count}} req', { count: formatNumber(requests, locale) })}
+                      {totalQuota > 0 ? ` · ${formatShare((row.quota / totalQuota) * 100, locale)}` : ''}
                     </span>
                   </span>
                 </div>
-                <UserOutcome
-                  stat={row.userId === undefined ? undefined : outcomesByUser.get(row.userId)}
-                />
+                <UserOutcome stat={stat} />
                 <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
                   <div
                     className='bg-primary/80 h-full rounded-full'
@@ -169,7 +179,8 @@ export function AdminUsageTrackingCard(props: {
                   />
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ol>
         )}
       </div>
@@ -184,7 +195,7 @@ export function AdminUsageTrackingCard(props: {
             <tr><th className='px-4 py-2 sm:px-5'>{t('User')}</th><th className='px-3 py-2'>{t('API key')}</th><th className='px-3 py-2'>{t('Model')}</th><th className='px-3 py-2 text-right'>{t('Requests')}</th><th className='px-4 py-2 text-right sm:px-5'>{t('Credits used')}</th></tr>
           </thead>
           <tbody className='divide-border/60 divide-y'>
-            {query.isLoading ? <tr><td colSpan={5} className='px-4 py-8 text-center'>{t('Loading')}</td></tr> : detailRows.length ? detailRows.map((row, index) => <tr key={`${row.user_id}-${row.token_id}-${row.model_name}-${index}`} className='hover:bg-muted/20'><td className='px-4 py-2.5 sm:px-5'>{row.username || `#${row.user_id ?? '—'}`}</td><td className='text-muted-foreground px-3 py-2.5'>{row.token_name || (row.token_id ? `#${row.token_id}` : t('Unknown'))}</td><td className='px-3 py-2.5 font-mono text-xs'>{row.model_name || '—'}</td><td className='px-3 py-2.5 text-right tabular-nums'>{Number(row.count ?? 0).toLocaleString()}</td><td className='px-4 py-2.5 text-right tabular-nums sm:px-5'>{formatCredits(Number(row.quota ?? 0))}</td></tr>) : <tr><td colSpan={5} className='text-muted-foreground px-4 py-8 text-center'>{t('No API key usage in this range')}</td></tr>}
+            {query.isLoading ? <tr><td colSpan={5} className='px-4 py-8 text-center'>{t('Loading')}</td></tr> : detailRows.length ? detailRows.map((row, index) => <tr key={`${row.user_id}-${row.token_id}-${row.model_name}-${index}`} className='hover:bg-muted/20'><td className='px-4 py-2.5 sm:px-5'>{row.username || `#${row.user_id ?? '—'}`}</td><td className='text-muted-foreground px-3 py-2.5'>{row.token_name || (row.token_id ? `#${row.token_id}` : t('Unknown'))}</td><td className='px-3 py-2.5 font-mono text-xs'>{row.model_name || '—'}</td><td className='px-3 py-2.5 text-right tabular-nums'>{formatNumber(Number(row.count ?? 0), locale)}</td><td className='px-4 py-2.5 text-right tabular-nums sm:px-5'>{formatCredits(Number(row.quota ?? 0))}</td></tr>) : <tr><td colSpan={5} className='text-muted-foreground px-4 py-8 text-center'>{t('No API key usage in this range')}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -197,35 +208,39 @@ export function AdminUsageTrackingCard(props: {
 // they are left out of the rate and shown apart. Errors where the upstream
 // sent nothing until the client gave up are named, the rest are other errors.
 function UserOutcome(props: { stat?: AdminUserRequestStat }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = resolveAppLocale(i18n.resolvedLanguage || i18n.language)
   const stat = props.stat
   if (!stat || (stat.total <= 0 && stat.cancelled <= 0)) return null
   const rate = stat.total > 0 ? ((stat.total - stat.errors) / stat.total) * 100 : null
+  // Green while errors stay at or under the 5% the KPI cards flag.
   const tone =
-    rate === null || rate >= 98
+    rate === null || rate >= SUCCESS_RATE_GOOD_PERCENT
       ? 'text-emerald-600 dark:text-emerald-400'
-      : rate >= 90
+      : rate >= SUCCESS_RATE_WARN_PERCENT
         ? 'text-amber-600 dark:text-amber-400'
         : 'text-red-600 dark:text-red-400'
   const noResponse = stat.no_response
   const other = stat.errors - noResponse
   const details: string[] = []
   if (noResponse > 0) {
-    details.push(t('{{value}} no upstream response', { value: noResponse.toLocaleString() }))
+    details.push(t('{{value}} no upstream response', { value: formatNumber(noResponse, locale) }))
   }
   if (other > 0) {
-    details.push(t('{{value}} other errors', { value: other.toLocaleString() }))
+    details.push(t('{{value}} other errors', { value: formatNumber(other, locale) }))
   }
   if (stat.cancelled > 0) {
     details.push(
-      t('{{value}} client cancelled (not counted)', { value: stat.cancelled.toLocaleString() })
+      t('{{value}} client cancelled (not counted)', {
+        value: formatNumber(stat.cancelled, locale),
+      })
     )
   }
   return (
     <div className='text-muted-foreground flex flex-wrap gap-x-2 pl-7 text-xs tabular-nums'>
       {rate !== null && (
         <span className={tone}>
-          {t('{{rate}}% success', { rate: rate.toFixed(1) })}
+          {t('{{rate}} success', { rate: formatPercent(rate, locale) })}
         </span>
       )}
       {details.length > 0 && <span>{details.join(' · ')}</span>}

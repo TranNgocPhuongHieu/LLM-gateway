@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { useState, useCallback, useMemo, lazy, Suspense } from 'react'
+import {
+  useState,
+  useCallback,
+  useMemo,
+  lazy,
+  Suspense,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
@@ -36,6 +42,7 @@ import { OverviewDashboard } from './components/overview/overview-dashboard'
 import { DEFAULT_TIME_GRANULARITY } from './constants'
 import {
   buildDefaultDashboardFilters,
+  getDashboardRange,
   getDefaultDays,
   getSavedChartPreferences,
   getSavedGranularity,
@@ -188,8 +195,14 @@ function DashboardLogsSection(props: {
   filters: DashboardFilters
   tableOnly?: boolean
 }) {
+  const startMs = props.filters.start_timestamp?.getTime()
+  const endMs = props.filters.end_timestamp?.getTime()
+  const defaultTimeRange = useMemo(
+    () => ({ startMs, endMs }),
+    [startMs, endMs]
+  )
   return (
-    <UsageLogsProvider>
+    <UsageLogsProvider defaultTimeRange={defaultTimeRange}>
       <DashboardUsageLogsPanel
         filters={props.filters}
         tableOnly={props.tableOnly}
@@ -223,13 +236,70 @@ export function Dashboard() {
       }
     }
   )
-  const handleFilterChange = useCallback((filters: DashboardFilters) => {
-    setModelFilters(filters)
-  }, [])
+  // The activity cards, charts and log table share one time range. The URL
+  // holds it only after the user picks one; until then every part uses the
+  // default range, which restarts from now each time a tab is opened.
+  const search = route.useSearch()
+  const navigateRoute = route.useNavigate()
+  const [defaultRange, setDefaultRange] = useState(() => ({
+    section: activeSection,
+    ...getDashboardRange(getSavedChartPreferences().defaultTimeRangeDays),
+  }))
+  if (defaultRange.section !== activeSection) {
+    setDefaultRange({
+      section: activeSection,
+      ...getDashboardRange(chartPreferences.defaultTimeRangeDays),
+    })
+  }
+  const rangeStartMs = search.startTime ?? defaultRange.startMs
+  const rangeEndMs = search.endTime ?? defaultRange.endMs
 
+  const setSharedRange = useCallback(
+    (range: { startMs?: number; endMs?: number }) => {
+      void navigateRoute({
+        search: (prev) => ({
+          ...prev,
+          startTime: range.startMs,
+          endTime: range.endMs,
+        }),
+        replace: true,
+      })
+    },
+    [navigateRoute]
+  )
+
+  const effectiveFilters = useMemo<DashboardFilters>(
+    () => ({
+      ...modelFilters,
+      start_timestamp: new Date(rangeStartMs),
+      end_timestamp: new Date(rangeEndMs),
+    }),
+    [modelFilters, rangeStartMs, rangeEndMs]
+  )
+
+  const handleFilterChange = useCallback(
+    (filters: DashboardFilters) => {
+      setModelFilters(filters)
+      const fallback = getDashboardRange(
+        getDefaultDays(filters.time_granularity)
+      )
+      setSharedRange({
+        startMs: filters.start_timestamp?.getTime() ?? fallback.startMs,
+        endMs: filters.end_timestamp?.getTime() ?? fallback.endMs,
+      })
+    },
+    [setSharedRange]
+  )
+
+  // Reset returns to the default range, so it drops the range from the URL.
   const handleResetFilters = useCallback(() => {
     setModelFilters(buildDefaultDashboardFilters(chartPreferences))
-  }, [chartPreferences])
+    setDefaultRange({
+      section: activeSection,
+      ...getDashboardRange(chartPreferences.defaultTimeRangeDays),
+    })
+    setSharedRange({})
+  }, [activeSection, chartPreferences, setSharedRange])
 
   const handleDataUpdate = useCallback(
     (data: QuotaDataItem[], loading: boolean) => {
@@ -243,9 +313,10 @@ export function Dashboard() {
     (preferences: DashboardChartPreferences) => {
       setChartPreferences(preferences)
       setModelFilters(buildDefaultDashboardFilters(preferences))
+      setSharedRange(getDashboardRange(preferences.defaultTimeRangeDays))
       saveChartPreferences(preferences)
     },
-    []
+    [setSharedRange]
   )
 
   const meta = SECTION_META[activeSection] ?? SECTION_META.overview
@@ -283,7 +354,7 @@ export function Dashboard() {
         />
         <ModelsFilter
           preferences={chartPreferences}
-          currentFilters={modelFilters}
+          currentFilters={effectiveFilters}
           onFilterChange={handleFilterChange}
           onReset={handleResetFilters}
         />
@@ -325,7 +396,7 @@ export function Dashboard() {
               <FadeIn>
                 <Suspense fallback={<LogStatCardsFallback />}>
                   <LazyLogStatCards
-                    filters={modelFilters}
+                    filters={effectiveFilters}
                     onDataUpdate={handleDataUpdate}
                   />
                 </Suspense>
@@ -338,7 +409,7 @@ export function Dashboard() {
                 </FadeIn>
               )}
               <FadeIn delay={0.1}>
-                <DashboardLogsSection filters={modelFilters} tableOnly />
+                <DashboardLogsSection filters={effectiveFilters} tableOnly />
               </FadeIn>
               <FadeIn delay={0.1}>
                 <Suspense fallback={<ModelChartsFallback />}>
@@ -371,7 +442,7 @@ export function Dashboard() {
           {activeSection === 'logs' && (
             <FadeIn>
               <Suspense fallback={<LogStatCardsFallback />}>
-                <DashboardLogsSection filters={modelFilters} />
+                <DashboardLogsSection filters={effectiveFilters} />
               </Suspense>
             </FadeIn>
           )}

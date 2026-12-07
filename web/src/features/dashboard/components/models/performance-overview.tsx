@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle } from 'lucide-react'
-import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -30,79 +29,37 @@ import {
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
-import type { PerfModelSummary } from '@/features/performance-metrics/types'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-const PERFORMANCE_WINDOW_HOURS = 24
-
-type WeightedMetric = 'avg_latency_ms' | 'avg_tps' | 'success_rate'
-
-type PerformanceSummary = {
-  totalRequests: number
-  avgLatencyMs: number
-  avgTps: number
-  successRate: number
-}
-
-function simpleAverage(
-  rows: PerfModelSummary[],
-  metric: WeightedMetric,
-  isValid: (value: number) => boolean
-): number {
-  let total = 0
-  let count = 0
-
-  for (const row of rows) {
-    const value = Number(row[metric])
-    if (!isValid(value)) continue
-    total += value
-    count++
-  }
-
-  return count > 0 ? total / count : Number.NaN
-}
-
-function buildPerformanceSummary(rows: PerfModelSummary[]): PerformanceSummary {
-  return {
-    totalRequests: rows.length,
-    avgLatencyMs: Math.round(
-      simpleAverage(
-        rows,
-        'avg_latency_ms',
-        (value) => Number.isFinite(value) && value > 0
-      )
-    ),
-    avgTps: simpleAverage(
-      rows,
-      'avg_tps',
-      (value) => Number.isFinite(value) && value > 0
-    ),
-    successRate: simpleAverage(rows, 'success_rate', Number.isFinite),
-  }
+/**
+ * Whole hours since local midnight, rounded up. Perf buckets start on whole
+ * hours, so asking for this many hours back returns exactly today's buckets.
+ */
+export function hoursSinceMidnight(now: Date = new Date()): number {
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  return Math.max(1, Math.ceil((now.getTime() - midnight.getTime()) / 3600000))
 }
 
 export function PerformanceOverview() {
   const { t } = useTranslation()
+  const hours = hoursSinceMidnight()
   const metricsQuery = useQuery({
-    queryKey: ['perf-metrics-summary', PERFORMANCE_WINDOW_HOURS],
+    queryKey: ['perf-metrics-summary', hours],
     queryFn: async () =>
-      requireServerSuccess(
-        await getPerfMetricsSummary(PERFORMANCE_WINDOW_HOURS)
-      ),
+      requireServerSuccess(await getPerfMetricsSummary(hours)),
     staleTime: 60 * 1000,
     retry: false,
     meta: { errorToast: false },
   })
 
-  const models = useMemo(
-    () =>
-      Array.isArray(metricsQuery.data?.data?.models)
-        ? metricsQuery.data.data.models
-        : [],
-    [metricsQuery.data]
-  )
-  const summary = useMemo(() => buildPerformanceSummary(models), [models])
+  // The server weights these by request count; a per-model average would let
+  // a model with a few failed calls drag the whole bar down.
+  const overall = metricsQuery.data?.data?.overall
+  const successRate = overall?.request_count
+    ? overall.success_rate
+    : Number.NaN
   const loading = metricsQuery.isLoading
 
   if (metricsQuery.isError) {
@@ -129,11 +86,14 @@ export function PerformanceOverview() {
       <div className='flex flex-wrap items-center gap-x-6 gap-y-2.5 px-4 py-3 sm:px-5 sm:py-3.5'>
         <span className='text-xs font-semibold whitespace-nowrap sm:text-sm'>
           {t('Performance health')}
+          <span className='text-muted-foreground ml-1.5 font-normal'>
+            · {t('Today')}
+          </span>
         </span>
 
         {loading ? (
           <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
-            {['success', 'latency', 'throughput'].map((key) => (
+            {['success', 'latency', 'ttft', 'speed'].map((key) => (
               <div key={key} className='flex items-center gap-1.5'>
                 <Skeleton className='h-3.5 w-20' />
                 <Skeleton className='h-4 w-14' />
@@ -144,16 +104,20 @@ export function PerformanceOverview() {
           <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
             <InlineMetric
               label={t('Success rate')}
-              value={formatUptimePct(summary.successRate)}
-              valueClassName={getSuccessRateTextClass(summary.successRate)}
+              value={formatUptimePct(successRate)}
+              valueClassName={getSuccessRateTextClass(successRate)}
             />
             <InlineMetric
-              label={t('Average latency')}
-              value={formatLatency(summary.avgLatencyMs)}
+              label={t('Avg response time')}
+              value={formatLatency(overall?.avg_latency_ms ?? 0)}
             />
             <InlineMetric
-              label={t('Throughput')}
-              value={formatThroughput(summary.avgTps)}
+              label={t('Time to first token')}
+              value={formatLatency(overall?.avg_ttft_ms ?? 0)}
+            />
+            <InlineMetric
+              label={t('Generation speed')}
+              value={formatThroughput(overall?.avg_tps ?? 0)}
             />
           </div>
         )}

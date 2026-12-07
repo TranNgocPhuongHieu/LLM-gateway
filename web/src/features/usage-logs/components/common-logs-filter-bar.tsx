@@ -56,7 +56,11 @@ import {
   LogsFilterInput,
   LogsFilterToolbar,
 } from './logs-filter-toolbar'
-import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
+import {
+  useLogsSearch,
+  useLogsViewScope,
+  useUsageLogsContext,
+} from './usage-logs-provider'
 
 const route = getRouteApi('/_authenticated/dashboard/$section')
 
@@ -131,7 +135,7 @@ export function CommonLogsFilterBar<TData>(
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const routeParams = route.useParams()
-  const searchParams = route.useSearch()
+  const searchParams = useLogsSearch()
   const {
     isAdminView: isAdmin,
     canManageScope,

@@ -8,7 +8,7 @@ import { normalizeInterfaceLanguage } from "@/i18n/languages";
 import { useIsAdmin } from "@/hooks/use-admin";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { cancelSepayOrder } from "../api";
-import { NextTierHint, PresetGrid, ReceiveSummary, TopupSteps, nextTier } from "./topup-parts";
+import { NextTierHint, PresetGrid, ReceiveSummary, SupportLink, TopupSteps, nextTier } from "./topup-parts";
 
 export const SEPAY_PRESETS = [10_000, 100_000, 200_000, 500_000, 1_000_000];
 export const validSepayAmount = (amount: number) =>
@@ -555,10 +555,15 @@ export function SepayTopup({
                 "Credits arrive automatically in about a minute.",
               ),
             ]}
-            footer={s(
-              "Sau 10 phút vẫn chưa thấy cộng? Gửi mã đơn trong Lịch sử nạp cho admin để được hỗ trợ.",
-              "Not credited after 10 minutes? Send the order number from Top-up History to the admin.",
-            )}
+            footer={
+              <>
+                {s(
+                  "Sau 10 phút vẫn chưa thấy cộng? Gửi mã đơn trong Lịch sử nạp qua ",
+                  "Not credited after 10 minutes? Send the order number from Top-up History via ",
+                )}
+                <SupportLink />.
+              </>
+            }
           />
         )}
       </section>

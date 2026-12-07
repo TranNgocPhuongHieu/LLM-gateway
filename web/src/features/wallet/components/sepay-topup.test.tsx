@@ -46,6 +46,11 @@ describe("inline SePay bank QR top-up", () => {
     expect(screen.getByText("Mã QR sẽ hiện ngay tại đây")).toBeTruthy();
     expect(screen.getByLabelText("Hoặc nhập số tiền khác (VND)")).toBeTruthy();
     expect(screen.getAllByText("100.000 VND").length).toBeGreaterThan(0);
+    const support = screen.getByRole("link", { name: "Telegram @tranhieu1310" });
+    expect(support.getAttribute("href")).toBe("https://t.me/tranhieu1310");
+    expect(support.parentElement?.textContent).toBe(
+      "Sau 10 phút vẫn chưa thấy cộng? Gửi mã đơn trong Lịch sử nạp qua Telegram @tranhieu1310.",
+    );
   });
   it("labels only bonus presets, in credits, with the current tiers", async () => {
     mocks.get.mockResolvedValue({

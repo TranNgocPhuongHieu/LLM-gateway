@@ -54,6 +54,12 @@ describe("wallet cleanup preserves supported payment paths", () => {
     await screen.findByText("Balance: 456");
     expect(getSelf).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Bank QR" })).toBeTruthy();
+    expect(screen.getByTestId("topup-support").textContent).toBe(
+      "Gặp vấn đề khi nạp tiền? Nhắn Telegram @tranhieu1310 kèm mã đơn.",
+    );
+    expect(screen.getByRole("link", { name: "Telegram @tranhieu1310" }).getAttribute("href")).toBe(
+      "https://t.me/tranhieu1310",
+    );
     expect(screen.queryByText(/Stripe|Alipay|WeChat/)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "SePay paid" }));
     await waitFor(() => expect(getSelf).toHaveBeenCalledTimes(2));

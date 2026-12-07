@@ -102,6 +102,16 @@ describe('AdminUsageTrackingCard', () => {
     )
   })
 
+  it('counts successes and errors per customer like the Requests KPI', async () => {
+    renderCard()
+
+    // Usage rows hold only billed successes (alice 40); the summary total
+    // (200) also holds her errors and leaves client cancels out.
+    expect(await screen.findByText(/^200 req/)).toBeTruthy()
+    expect(screen.getByText(/^5 req/)).toBeTruthy()
+    expect(screen.queryByText(/^40 req/)).toBeNull()
+  })
+
   it('shows client cancels for a customer with no counted request', async () => {
     mocks.summary.mockResolvedValue({
       success: true,

@@ -150,7 +150,13 @@ export function AdminUsageTrackingCard(props: {
           </div>
         ) : (
           <ol className='flex flex-col gap-2.5'>
-            {chartRows.map((row, index) => (
+            {chartRows.map((row, index) => {
+              const stat = row.userId === undefined ? undefined : outcomesByUser.get(row.userId)
+              // Counted requests (successes and errors, client cancels left
+              // out) like the Requests KPI. Usage rows only hold billed
+              // successes, so they are the fallback until the summary loads.
+              const requests = stat ? stat.total : row.requests
+              return (
               <li key={row.name} className='flex flex-col gap-1'>
                 <div className='flex items-baseline justify-between gap-3 text-sm'>
                   <span className='flex min-w-0 items-baseline gap-2'>
@@ -160,14 +166,12 @@ export function AdminUsageTrackingCard(props: {
                   <span className='shrink-0 text-right tabular-nums'>
                     {formatCredits(row.quota)}
                     <span className='text-muted-foreground ml-2 text-xs'>
-                      {t('{{count}} req', { count: formatNumber(row.requests, locale) })}
+                      {t('{{count}} req', { count: formatNumber(requests, locale) })}
                       {totalQuota > 0 ? ` · ${formatShare((row.quota / totalQuota) * 100, locale)}` : ''}
                     </span>
                   </span>
                 </div>
-                <UserOutcome
-                  stat={row.userId === undefined ? undefined : outcomesByUser.get(row.userId)}
-                />
+                <UserOutcome stat={stat} />
                 <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
                   <div
                     className='bg-primary/80 h-full rounded-full'
@@ -175,7 +179,8 @@ export function AdminUsageTrackingCard(props: {
                   />
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ol>
         )}
       </div>

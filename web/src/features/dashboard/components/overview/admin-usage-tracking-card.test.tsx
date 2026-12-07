@@ -193,4 +193,25 @@ describe('AdminUsageTrackingCard', () => {
     expect((await screen.findAllByText(/· 8\.3%/)).length).toBe(10)
     expect(screen.getAllByRole('listitem')).toHaveLength(10)
   })
+
+  it('merges node and channel splits into one row per user, key and model', async () => {
+    mocks.flow.mockResolvedValue({
+      success: true,
+      data: [
+        { user_id: 7, username: 'alice', node_name: 'a1', channel_id: 26, token_id: 3, token_name: 'prod', model_name: 'claude-opus', count: 30, quota: 3_000_000 },
+        { user_id: 7, username: 'alice', node_name: 'b2', channel_id: 26, token_id: 3, token_name: 'prod', model_name: 'claude-opus', count: 12, quota: 1_000_000 },
+        { user_id: 7, username: 'alice', node_name: 'b2', channel_id: 29, token_id: 3, token_name: 'prod', model_name: 'claude-opus', count: 1, quota: 500_000 },
+        { user_id: 7, username: 'alice', node_name: 'a1', channel_id: 26, token_id: 3, token_name: 'prod', model_name: 'claude-sonnet', count: 9, quota: 2_000_000 },
+      ],
+    })
+    renderCard()
+
+    await screen.findByText('claude-sonnet')
+    const opusRows = screen
+      .getAllByRole('row')
+      .filter((row) => row.textContent?.includes('claude-opus'))
+    expect(opusRows).toHaveLength(1)
+    expect(opusRows[0].textContent).toContain('43')
+    expect(opusRows[0].textContent).toContain('9 credit')
+  })
 })

@@ -91,6 +91,55 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 	}
 
 	AppendChannelAffinityAdminInfo(ctx, other)
+	if attempts := failedRelayAttempts(ctx); len(attempts) > 0 {
+		other.SetRoot("failed_attempts", attempts)
+	}
+}
+
+const (
+	failedRelayAttemptsKey = "failed_relay_attempts"
+	// failedRelayAttemptMessageMax caps each stored error message in runes.
+	failedRelayAttemptMessageMax = 500
+)
+
+// FailedRelayAttempt is one channel attempt that failed before the gateway
+// retried on another channel. It is logged under root_info, so only root
+// accounts see it.
+type FailedRelayAttempt struct {
+	ChannelID   int    `json:"channel_id"`
+	ChannelName string `json:"channel_name,omitempty"`
+	StatusCode  int    `json:"status_code,omitempty"`
+	ErrorCode   string `json:"error_code,omitempty"`
+	Message     string `json:"message,omitempty"`
+}
+
+// RecordFailedRelayAttempt remembers why a channel attempt failed when the
+// request is retried on another channel, for the final log row.
+func RecordFailedRelayAttempt(ctx *gin.Context, channelID int, channelName string, err *types.NewAPIError) {
+	if ctx == nil || err == nil {
+		return
+	}
+	message := []rune(err.MaskSensitiveError())
+	if len(message) > failedRelayAttemptMessageMax {
+		message = append(message[:failedRelayAttemptMessageMax], '…')
+	}
+	attempts := append(failedRelayAttempts(ctx), FailedRelayAttempt{
+		ChannelID:   channelID,
+		ChannelName: channelName,
+		StatusCode:  err.StatusCode,
+		ErrorCode:   string(err.GetErrorCode()),
+		Message:     string(message),
+	})
+	ctx.Set(failedRelayAttemptsKey, attempts)
+}
+
+func failedRelayAttempts(ctx *gin.Context) []FailedRelayAttempt {
+	if value, ok := ctx.Get(failedRelayAttemptsKey); ok {
+		if attempts, ok := value.([]FailedRelayAttempt); ok {
+			return attempts
+		}
+	}
+	return nil
 }
 
 func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelRatio, groupRatio, completionRatio float64,

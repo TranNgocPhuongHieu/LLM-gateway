@@ -620,6 +620,7 @@
     "Rows": "Số dòng",
     "Credit usage by user": "Credit sử dụng theo người dùng",
     "View API key and model details": "Xem chi tiết khóa API và model",
+    "Failed channel attempts": "Lỗi ở các kênh đã thử",
     "API Key": "Khóa API",
     "API Key (one per line for batch mode)": "Khóa API (mỗi khóa một dòng cho chế độ hàng loạt)",
     "API Key (Production)": "API Key (Sản xuất)",

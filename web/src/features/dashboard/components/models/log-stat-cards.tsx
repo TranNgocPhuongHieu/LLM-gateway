@@ -25,6 +25,7 @@ import { useModelStatCardsConfig } from '@/features/dashboard/hooks/use-dashboar
 import {
   buildQueryParams,
   calculateDashboardStats,
+  elapsedMinutes,
   getDefaultDays,
 } from '@/features/dashboard/lib'
 import type {
@@ -89,8 +90,9 @@ export function LogStatCards(props: LogStatCardsProps) {
       filters?.start_timestamp,
       filters?.end_timestamp
     )
-    const timeDiff = (timeRange.end_timestamp - timeRange.start_timestamp) / 60
-    setTimeRangeMinutes(timeDiff)
+    setTimeRangeMinutes(
+      elapsedMinutes(timeRange.start_timestamp, timeRange.end_timestamp)
+    )
 
     void getUserQuotaDates(buildQueryParams(timeRange, filters), isAdmin)
       .then((res) => {

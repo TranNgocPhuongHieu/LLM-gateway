@@ -33,6 +33,19 @@ export function safeDivide(
 }
 
 /**
+ * Minutes from start to the earlier of end and now, all in Unix seconds. A
+ * range that ends in the future has no data past now, so averages per minute
+ * must not count that part.
+ */
+export function elapsedMinutes(
+  startSec: number,
+  endSec: number,
+  nowSec: number = Date.now() / 1000
+): number {
+  return Math.max(0, (Math.min(endSec, nowSec) - startSec) / 60)
+}
+
+/**
  * Calculate aggregated statistics from quota data
  */
 export function calculateDashboardStats(data: QuotaDataItem[]) {

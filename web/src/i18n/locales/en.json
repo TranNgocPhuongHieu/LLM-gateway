@@ -510,6 +510,7 @@
     "Rows": "Rows",
     "Credit usage by user": "Credit usage by user",
     "View API key and model details": "View API key and model details",
+    "Failed channel attempts": "Failed channel attempts",
     "API Key": "API Key",
     "API Key (one per line for batch mode)": "API Key (one per line for batch mode)",
     "API Key (Production)": "API Key (Production)",

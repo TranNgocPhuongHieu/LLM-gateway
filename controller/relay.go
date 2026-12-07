@@ -252,6 +252,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if !willRetry {
 			break
 		}
+		service.RecordFailedRelayAttempt(c, channel.Id, channel.Name, newAPIError)
 	}
 
 	useChannel := c.GetStringSlice("use_channel")

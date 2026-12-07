@@ -70,7 +70,7 @@ import {
   getLogTypeConfig,
   isPerCallBilling,
 } from '../../lib/utils'
-import type { LogOtherData } from '../../types'
+import type { FailedRelayAttempt, LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { ModelBadge } from '../model-badge'
 import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
@@ -82,6 +82,25 @@ export function formatChannelName(
 ): string {
   if (name && name !== '••••' && name !== 'Channel') return name
   return `#${id}`
+}
+
+/**
+ * One line per failed channel attempt for the fallback badge tooltip. The
+ * attempts live in root_info, which the API sends to root accounts only.
+ */
+export function formatFailedAttempts(
+  attempts: FailedRelayAttempt[] | undefined
+): string[] {
+  if (!Array.isArray(attempts)) return []
+  return attempts.map((attempt) =>
+    [
+      formatChannelName(attempt.channel_id, attempt.channel_name),
+      attempt.status_code ? String(attempt.status_code) : '',
+      attempt.message || attempt.error_code || '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  )
 }
 
 interface DetailSegment {
@@ -383,6 +402,18 @@ export function useCommonLogsColumns(
           .join(' → ')
         const retrySummary =
           log.type === 5 ? retryChainDisplay : `Fallback: ${retryChainDisplay}`
+        const failedAttemptLines = isRoot
+          ? formatFailedAttempts(other?.root_info?.failed_attempts)
+          : []
+        const fallbackBadge = (
+          <span
+            className='inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300'
+            title={failedAttemptLines.length ? undefined : retrySummary}
+          >
+            <span className='size-1.5 rounded-full bg-amber-500' />
+            <span>{retrySummary}</span>
+          </span>
+        )
 
         return (
           <div className='flex min-w-0 flex-col gap-1'>
@@ -397,15 +428,28 @@ export function useCommonLogsColumns(
                 copyable={false}
                 className='-ml-1.5 !text-xs [&_span]:!text-xs'
               />
-              {isFallback && (
-                <span
-                  className='inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300'
-                  title={retrySummary}
-                >
-                  <span className='size-1.5 rounded-full bg-amber-500' />
-                  <span>{retrySummary}</span>
-                </span>
-              )}
+              {isFallback &&
+                (failedAttemptLines.length ? (
+                  <TooltipProvider delay={150}>
+                    <Tooltip>
+                      <TooltipTrigger render={fallbackBadge} />
+                      <TooltipContent side='top' className='max-w-md'>
+                        <div className='space-y-1 text-xs'>
+                          <p className='font-semibold'>
+                            {t('Failed channel attempts')}
+                          </p>
+                          {failedAttemptLines.map((line, index) => (
+                            <p key={index} className='break-words'>
+                              {line}
+                            </p>
+                          ))}
+                        </div>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                ) : (
+                  fallbackBadge
+                ))}
             </div>
           </div>
         )

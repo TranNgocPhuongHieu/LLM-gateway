@@ -136,6 +136,8 @@ export interface LogOtherData {
     task_plugin?: TaskPluginRuntimeInfo
     upstream_task_id?: string
     node_name?: string
+    // Channel attempts that failed before a fallback (root only)
+    failed_attempts?: FailedRelayAttempt[]
   }
   // Language-independent operation descriptor (audit/login logs).
   // Frontend renders localized content from action + params via i18n templates.
@@ -354,4 +356,12 @@ export interface UserInfo {
   request_count: number
   group?: string
   remark?: string
+}
+
+export interface FailedRelayAttempt {
+  channel_id: number
+  channel_name?: string
+  status_code?: number
+  error_code?: string
+  message?: string
 }

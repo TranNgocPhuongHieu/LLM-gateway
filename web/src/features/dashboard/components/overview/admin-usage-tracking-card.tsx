@@ -5,7 +5,10 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { getFlowQuotaDates } from '@/features/dashboard/api'
-import type { AdminUserRequestStat } from '@/features/dashboard/types'
+import type {
+  AdminUserRequestStat,
+  FlowQuotaDataItem,
+} from '@/features/dashboard/types'
 import { formatQuotaWithCredit, resolveAppLocale } from '@/lib/currency'
 import { formatNumber, formatPercent } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
@@ -22,6 +25,39 @@ const CREDIT_FORMAT = { abbreviate: false, digitsLarge: 2, digitsSmall: 4 } as c
 
 function formatCredits(quota: number): string {
   return formatQuotaWithCredit(quota, CREDIT_FORMAT)
+}
+
+/**
+ * One row per user, API key and model, summing the node and channel splits the
+ * flow API returns (each deploy runs under a new node name). Sorted by quota.
+ */
+export function mergeDetailRows(rows: FlowQuotaDataItem[]): FlowQuotaDataItem[] {
+  const merged = new Map<string, FlowQuotaDataItem>()
+  for (const row of rows) {
+    const key = `${row.user_id ?? row.username ?? ''}|${row.token_id ?? ''}|${row.model_name ?? ''}`
+    const current = merged.get(key)
+    if (!current) {
+      merged.set(key, {
+        user_id: row.user_id,
+        username: row.username,
+        token_id: row.token_id,
+        token_name: row.token_name,
+        model_name: row.model_name,
+        count: Number(row.count ?? 0),
+        quota: Number(row.quota ?? 0),
+        token_used: Number(row.token_used ?? 0),
+      })
+      continue
+    }
+    current.count = Number(current.count) + Number(row.count ?? 0)
+    current.quota = Number(current.quota) + Number(row.quota ?? 0)
+    current.token_used = Number(current.token_used) + Number(row.token_used ?? 0)
+    current.token_name ||= row.token_name
+    current.username ||= row.username
+  }
+  return [...merged.values()].sort(
+    (a, b) => Number(b.quota ?? 0) - Number(a.quota ?? 0)
+  )
 }
 
 const SUCCESS_RATE_GOOD_PERCENT = 95
@@ -100,7 +136,12 @@ export function AdminUsageTrackingCard(props: {
   const chartMax = Math.max(...chartRows.map((row) => row.quota), 1)
   const allRows = query.data ?? []
   const totalQuota = allRows.reduce((sum, row) => sum + Number(row.quota ?? 0), 0)
-  const detailRows = allRows.slice(0, limit)
+  // The API splits usage by gateway node and channel too; this table shows one
+  // row per user, API key and model.
+  const detailRows = useMemo(
+    () => mergeDetailRows(query.data ?? []).slice(0, limit),
+    [limit, query.data]
+  )
 
   if (!canView) return null
 

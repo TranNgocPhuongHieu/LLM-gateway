@@ -20,9 +20,7 @@ import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import {
   useState,
   useCallback,
-  useEffect,
   useMemo,
-  useRef,
   lazy,
   Suspense,
 } from 'react'
@@ -197,8 +195,14 @@ function DashboardLogsSection(props: {
   filters: DashboardFilters
   tableOnly?: boolean
 }) {
+  const startMs = props.filters.start_timestamp?.getTime()
+  const endMs = props.filters.end_timestamp?.getTime()
+  const defaultTimeRange = useMemo(
+    () => ({ startMs, endMs }),
+    [startMs, endMs]
+  )
   return (
-    <UsageLogsProvider>
+    <UsageLogsProvider defaultTimeRange={defaultTimeRange}>
       <DashboardUsageLogsPanel
         filters={props.filters}
         tableOnly={props.tableOnly}
@@ -232,18 +236,23 @@ export function Dashboard() {
       }
     }
   )
-  // The activity cards, charts and log table share one time range, kept in
-  // the URL as the log table's startTime/endTime, so every number on the page
-  // covers the same period.
+  // The activity cards, charts and log table share one time range. The URL
+  // holds it only after the user picks one; until then every part uses the
+  // default range, which restarts from now each time a tab is opened.
   const search = route.useSearch()
   const navigateRoute = route.useNavigate()
-  const [initialRange] = useState(() =>
-    getDashboardRange(getSavedChartPreferences().defaultTimeRangeDays)
-  )
-  const rangeStartMs = search.startTime ?? initialRange.startMs
-  const rangeEndMs = search.endTime ?? initialRange.endMs
-  const usesSharedRange =
-    activeSection === 'models' || activeSection === 'logs'
+  const [defaultRange, setDefaultRange] = useState(() => ({
+    section: activeSection,
+    ...getDashboardRange(getSavedChartPreferences().defaultTimeRangeDays),
+  }))
+  if (defaultRange.section !== activeSection) {
+    setDefaultRange({
+      section: activeSection,
+      ...getDashboardRange(chartPreferences.defaultTimeRangeDays),
+    })
+  }
+  const rangeStartMs = search.startTime ?? defaultRange.startMs
+  const rangeEndMs = search.endTime ?? defaultRange.endMs
 
   const setSharedRange = useCallback(
     (range: { startMs?: number; endMs?: number }) => {
@@ -258,24 +267,6 @@ export function Dashboard() {
     },
     [navigateRoute]
   )
-
-  // The first fill reuses the range the first render already queried; a
-  // later one (after switching tabs, which drops the search) starts from now.
-  const pendingInitialRange = useRef<typeof initialRange | null>(initialRange)
-  useEffect(() => {
-    if (!usesSharedRange || search.startTime || search.endTime) return
-    const range =
-      pendingInitialRange.current ??
-      getDashboardRange(chartPreferences.defaultTimeRangeDays)
-    pendingInitialRange.current = null
-    setSharedRange(range)
-  }, [
-    usesSharedRange,
-    search.startTime,
-    search.endTime,
-    chartPreferences.defaultTimeRangeDays,
-    setSharedRange,
-  ])
 
   const effectiveFilters = useMemo<DashboardFilters>(
     () => ({
@@ -300,10 +291,15 @@ export function Dashboard() {
     [setSharedRange]
   )
 
+  // Reset returns to the default range, so it drops the range from the URL.
   const handleResetFilters = useCallback(() => {
     setModelFilters(buildDefaultDashboardFilters(chartPreferences))
-    setSharedRange(getDashboardRange(chartPreferences.defaultTimeRangeDays))
-  }, [chartPreferences, setSharedRange])
+    setDefaultRange({
+      section: activeSection,
+      ...getDashboardRange(chartPreferences.defaultTimeRangeDays),
+    })
+    setSharedRange({})
+  }, [activeSection, chartPreferences, setSharedRange])
 
   const handleDataUpdate = useCallback(
     (data: QuotaDataItem[], loading: boolean) => {

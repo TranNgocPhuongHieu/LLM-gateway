@@ -17,12 +17,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { getRouteApi } from '@tanstack/react-router'
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
 
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { withDefaultTimeRange, type LogsTimeRange } from '../lib/utils'
 import type { ChannelAffinityInfo } from '../types'
+
+const route = getRouteApi('/_authenticated/dashboard/$section')
 
 export type LogsViewScope = 'all' | 'self'
 export type LogsViewAccess = 'self' | 'admin' | 'root'
@@ -48,13 +58,25 @@ interface UsageLogsContextValue {
   setSensitiveVisible: (visible: boolean) => void
   viewScope: LogsViewScope
   setViewScope: (scope: LogsViewScope) => void
+  defaultTimeRange?: LogsTimeRange
 }
 
 const UsageLogsContext = createContext<UsageLogsContextValue | undefined>(
   undefined
 )
 
-export function UsageLogsProvider({ children }: { children: ReactNode }) {
+/**
+ * `defaultTimeRange` is the range the log table, its stats and its filter bar
+ * use while the URL has no startTime/endTime, so a host page (the Activity
+ * dashboard) can share its default range without writing it into the URL.
+ */
+export function UsageLogsProvider({
+  children,
+  defaultTimeRange,
+}: {
+  children: ReactNode
+  defaultTimeRange?: LogsTimeRange
+}) {
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null)
   const [userInfoDialogOpen, setUserInfoDialogOpen] = useState(false)
   const [affinityTarget, setAffinityTarget] =
@@ -78,6 +100,7 @@ export function UsageLogsProvider({ children }: { children: ReactNode }) {
         setSensitiveVisible,
         viewScope,
         setViewScope,
+        defaultTimeRange,
       }}
     >
       {children}
@@ -91,6 +114,19 @@ export function useUsageLogsContext() {
     throw new Error('useUsageLogsContext must be used within UsageLogsProvider')
   }
   return context
+}
+
+/**
+ * The dashboard route's search params, with the provider's default time range
+ * filled in when the URL sets neither startTime nor endTime.
+ */
+export function useLogsSearch() {
+  const search = route.useSearch()
+  const { defaultTimeRange } = useUsageLogsContext()
+  return useMemo(
+    () => withDefaultTimeRange(search, defaultTimeRange),
+    [search, defaultTimeRange]
+  )
 }
 
 /**

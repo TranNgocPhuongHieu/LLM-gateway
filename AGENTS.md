@@ -1,14 +1,15 @@
-# NewAPI Context Map
+# LLM Gateway — agent guide
 
-## 1. Guardrails, Codex Auto-Router and context CLI
+Guide for AI coding agents (Codex, Claude Code and others) and contributors.
+Product overview and setup are in `README.md`; operations in `ops/`.
 
-- Code work is separate from infrastructure: do not read `operate-infrastructure/SKILL.md`, run `docker exec`, or query PostgreSQL/DB unless live infrastructure debugging is explicitly requested.
-- This project is Codex-only and project-scoped. Do not read the global infrastructure skill or re-read the local channel skill during ordinary code work; use this `AGENTS.md` and `scripts/dev-context.sh`.
-- For a short natural-language prompt, run the first matching context command: channel/protocol → `channel-types` or `relay <provider>`; channel models/mapping → `controller-map` then `web channels`; connection/key/base URL/header override → `web channels`; pricing/ratio/quota/billing → `pricing` then `web pricing`; UI/i18n → `web <feature>` then `i18n <prefix>`.
-- If the worktree has edits, run `wip` once before patching; do not repeatedly inspect `git show HEAD`.
-- Preserve dirty worktree changes. Treat API routes, persisted JSON keys, DB fields, relay formats, and `web/src/i18n/locales/vi.json` as contracts.
-- Context-first: run the matching command before opening a large file; prefer the output's line numbers over repeated dumps.
-- `relaykit` is a separate Go module; its standard check is `(cd relaykit && go test ./...)`.
+## 1. Guardrails and the context CLI
+
+- Code work stays separate from infrastructure: do not run `docker exec` or query the production database unless live debugging is explicitly requested.
+- Start from `scripts/dev-context.sh <command>` (table below) instead of opening large files. For a short prompt, run the first matching command: channel/protocol → `channel-types` or `relay <provider>`; channel models/mapping → `controller-map` then `web channels`; connection/key/base URL/header override → `web channels`; pricing/ratio/quota/billing → `pricing` then `web pricing`; UI/i18n → `web <feature>` then `i18n <prefix>`. `.codex/skills/channel-protocol-dev/` holds a longer channel/protocol procedure.
+- If the worktree has edits, run `wip` once before patching and preserve those changes.
+- Contracts: API routes, persisted JSON keys, DB fields, relay formats and `web/src/i18n/locales/vi.json`. Change them only with backend, frontend and tests in step.
+- Checks: `go test ./...`; `relaykit` is a separate Go module, so also `(cd relaykit && go test ./...)`; frontend `bun run build:check` and `npx vitest run` (Node, as in CI) in `web/`.
 - Naming: the product is `llm-gateway`; `newapi`/`new-api` is the old name. New Docker images, tags, Compose projects and containers use `llm-gateway` and keep exactly one gateway image, `llm-gateway` (tag `latest`, built locally and never pulled): no rollback, candidate, timestamp or PID tags, and remove the previous container and image after each deploy (roll back by rebuilding the previous commit). Production deploys use `scripts/deploy.sh <commit>` (see `ops/DEPLOY.md`). Scripts and tests that build throwaway images must remove them when done.
 
 | Command | Use |
@@ -113,7 +114,7 @@
 | Path | Core symbols | Role |
 |---|---|---|
 | `model/log.go`, `model/log_other.go`, `controller/log.go`, `service/log_info_generate.go` | log models and handlers | Usage/error logs and safe log projections. |
-| `model/usedata*.go`, `controller/usedata.go`, `controller/performance.go`, `service/rankings.go` | usage/statistics functions | Dashboard, usage, ranking and performance data. |
+| `model/usedata*.go`, `controller/usedata.go`, `controller/performance.go` | usage/statistics functions | Dashboard, usage and performance data. |
 | `controller/option.go`, `setting/operation_setting/*.go`, `setting/system_setting/*.go` | option/config settings | Runtime, quota, monitor, legal and system settings. |
 
 ### 3.6 Frontend feature map

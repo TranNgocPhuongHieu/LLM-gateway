@@ -1,185 +1,152 @@
 # LLM Gateway
 
-LLM Gateway là một cổng API AI self-hosted. Ứng dụng nhận request theo các giao thức
-phổ biến, xác thực người dùng/API key, chọn kênh upstream phù hợp, chuyển đổi
-định dạng request/response, ghi log và tính quota/billing theo cấu hình hệ thống.
-Source này là fork đã được thu gọn và có các phần mở rộng riêng cho XPiki, Kiro
-và nạp tiền SePay.
+LLM Gateway là một cổng API AI tự host. Bạn đặt nó trước các nhà cung cấp mô
+hình (OpenAI, Anthropic, Gemini và các dịch vụ tương thích), phát API key cho
+người dùng, còn gateway lo phần còn lại: xác thực, chọn kênh upstream, chuyển
+đổi định dạng request/response, ghi log và trừ credit theo bảng giá bạn cấu
+hình.
 
-## Phạm vi hiện tại
+Dự án là bản fork thu gọn của [new-api](https://github.com/QuantumNous/new-api),
+có thêm nạp tiền qua SePay, khuyến mãi, kiểm tra quota upstream và dashboard
+hoạt động.
 
-### API relay
+## Tính năng chính
 
-Relay dùng API key/token để phục vụ các endpoint chính:
+- **Một endpoint, nhiều giao thức.** Client gọi theo chuẩn OpenAI
+  (`/v1/chat/completions`, `/v1/responses`), Anthropic (`/v1/messages`) hoặc
+  Gemini; gateway chuyển sang giao thức của kênh upstream. Có cả embeddings,
+  rerank, audio, image và OpenAI Realtime.
+- **Điều phối kênh.** Chia request theo group, priority và weight; một kênh có
+  thể chứa nhiều key. Kênh lỗi trước khi trả output thì request được thử lại
+  trên kênh khác. Request đã trả một phần output thì không gửi lại, để client
+  không nhận câu trả lời trùng.
+- **Credit và bảng giá.** Giá theo input, output, cache-read, cache-write, theo
+  request hoặc theo bậc. Chi phí được giữ trước khi gọi và quyết toán theo số
+  token thực tế.
+- **Người dùng và bảo mật.** Đăng ký/đăng nhập, 2FA, passkey, xác minh lại cho
+  thao tác nhạy cảm; phân quyền người dùng, admin và root.
+- **Nạp tiền và khuyến mãi.** Nạp qua QR ngân hàng (SePay) và USDT; khuyến mãi
+  cộng thêm credit khi nạp hoặc giảm giá theo model, có thời gian hiệu lực.
+- **Dashboard.** Tổng quan chi tiêu và lỗi, biểu đồ theo model và người dùng,
+  nhật ký từng request.
 
-- OpenAI Chat Completions: `/v1/chat/completions` và `/v1/completions`.
-- OpenAI Responses: `/v1/responses`, `/v1/responses/compact`.
-- Anthropic Messages: `/v1/messages`.
-- Gemini-compatible: `/v1/models/*path` và các endpoint Gemini tương ứng.
-- Embeddings, rerank, audio, image generation/edit và OpenAI Realtime.
-- Danh sách model qua `/v1/models` và `/v1beta/models`.
-
-Relay phân phối request theo group, priority, weight và trạng thái kênh. Khi lỗi
-đủ điều kiện retry xảy ra trước khi có output, request có thể thử kênh khác;
-request đã phát một phần output không bị replay để tránh trả lời trùng.
-
-### Kênh và model
-
-Admin quản lý channel, nhiều key trong một channel, model mapping, group, tag,
-priority, weight, header/parameter override và trạng thái kênh. Model catalog,
-vendor, endpoint capability và model pricing được lưu/sync riêng. Kênh upstream
-được gọi qua các adaptor OpenAI, Claude hoặc Gemini; `relaykit` chứa DTO và lớp
-chuyển đổi giao thức dùng chung.
-
-### Người dùng, bảo mật và phân quyền
-
-Hệ thống có đăng ký/đăng nhập mật khẩu, phiên đăng nhập, reset mật khẩu, email
-binding, 2FA, passkey và secure verification cho thao tác nhạy cảm. Casbin và
-middleware phân quyền tách quyền người dùng, admin và root. Access token/API key
-có vòng đời riêng với session cookie.
-
-### Quota, billing và credit
-
-- Mỗi request được ước lượng/đọc token, áp dụng model/group ratio hoặc billing
-  expression, sau đó settle quota theo usage thực tế.
-- Có hỗ trợ giá theo input, output, cache-read/cache-write, theo request và tier.
-- Giao diện người dùng hiển thị đơn vị nội bộ là **credit**; quy ước hiện tại
-  của site là **1 credit = 1.000 VNĐ**. Giá model được ghi theo credit trên 1M
-  token (hoặc theo đơn vị riêng đối với model không tính token).
-- Nạp tiền qua SePay (QR ngân hàng) và USDT trên Binance. Lịch sử nạp tiền,
-  trạng thái đơn, callback và đối soát được lưu trong các model top-up/payment.
-  Bản ghi Epay/Stripe cũ (nếu có) vẫn đọc được nhưng không còn cổng tạo đơn mới.
-- Một số field/API và biểu thức billing cũ vẫn giữ tên quota/USD để tương thích
-  dữ liệu và contract; đó không phải là cam kết rằng người dùng bị thu USD.
-
-### Khuyến mãi
-
-Quản trị viên cấu hình khuyến mãi tại mục **Khuyến mãi** trong System Settings.
-Mỗi loại có một cấu hình hiện tại và có thời gian bắt đầu/kết thúc lưu theo UTC:
-
-- **Nạp tiền**: đặt số tiền tối thiểu và phần trăm credit cộng thêm. Bonus chỉ
-  được áp dụng khi đơn nạp đạt ngưỡng và chiến dịch đang hiệu lực.
-- **Giảm giá model**: chọn danh sách model cụ thể hoặc `*` cho tất cả model,
-  cùng phần trăm giảm. Giảm giá được áp dụng trong luồng tính billing khi
-  model và thời gian khớp cấu hình.
-- Thông báo khuyến mãi được sinh từ cấu hình và tự ẩn khi chiến dịch tắt hoặc
-  hết hạn. API public `GET /api/promotion` chỉ trả các chiến dịch đang chạy
-  hoặc sắp diễn ra; endpoint này không yêu cầu đăng nhập.
-
-Trang model/giá công khai hiện vẫn là `/pricing`; `/models` là khu vực quản trị
-model và yêu cầu quyền tương ứng.
-
-### XPiki và Kiro
-
-Trang `quota-check` có hai nguồn quota:
-
-- **XPiki**: đọc các channel có base URL XPiki, kiểm tra từng key, lấy quota và
-  các biên lai provider để đối soát chi phí token. Các pool GPT/Astra và
-  Claude/Opus 5.5 được giữ tách biệt; giá vốn không được suy ra từ khoản trừ
-  ví của LLM Gateway.
-- **Kiro**: gọi `https://kiro.pix4k.com/api/pub/quota` với Bearer key, tổng hợp
-  `used_credits`, `limit_credits` và `remaining_credits` cho từng key. Kết quả
-  được lưu ở trình duyệt để hiển thị lần kiểm tra gần nhất; thao tác **Kiểm tra**
-  mới gọi API upstream.
-
-Request logs XPiki có thể xem lịch sử provider hoặc log LLM Gateway, ghép attempt và
-fallback khi đủ metadata. Chi phí không đối soát được được giữ là unknown,
-không tự động coi là 0. Dữ liệu quota/read-time reconciliation không sửa log
-hoặc wallet đã lưu.
-
-### Log và dashboard
-
-Dashboard cung cấp tổng quan, biểu đồ, thống kê theo model/user và request/usage
-logs. Bộ lọc thời gian truyền trực tiếp vào truy vấn log. Vì vậy log cũ có thể
-không xuất hiện khi đang chọn khoảng thời gian hẹp; việc không thấy trên bảng
-không đồng nghĩa bản ghi đã bị xoá. Các trang chính gồm:
-
-- `/dashboard` — tổng quan, model, user, biểu đồ và log.
-- `/usage-logs` — usage log/audit log.
-- `/request-logs` — log request/provider, gồm XPiki reconciliation.
-- `/quota-check` — quota XPiki/Kiro.
-- `/pricing` và `/price-management` — bảng giá công khai và quản trị giá.
-- `/system-settings/promotions` — quản trị khuyến mãi nạp tiền và giảm giá model.
-- `/wallet` — số dư và lịch sử nạp tiền của người dùng.
-- `/topup-management` — quản trị lịch sử đơn nạp tiền (root).
-- `/channels`, `/models`, `/keys`, `/users`, `/system-settings` — các trang
-  quản trị tương ứng (tuỳ quyền).
-
-## Kiến trúc thư mục
-
-```text
-controller/   HTTP handlers và DTO biên ngoài
-router/       đăng ký API, relay, dashboard và web routes
-middleware/   auth, phân quyền, rate limit, audit, CORS và request lifecycle
-service/      relay selection, conversion, quota, billing, payment và quota checks
-model/        GORM models, persistence và truy vấn nghiệp vụ
-relay/        adaptor/provider handlers và retry/stream processing
-relaykit/     module Go riêng cho DTO và protocol conversion
-setting/      system, operation, billing, ratio và model settings
-web/          React + TanStack Router frontend, i18n VI/EN
-scripts/      context/inspection helpers cho source tree
-```
-
-## Chạy local
-
-Yêu cầu toolchain được ghim trong repository: Go `>= 1.26`, Bun `1.4.0` theo
-Dockerfile. Không nâng dependency chỉ để chạy kiểm tra.
+## Chạy nhanh bằng Docker
 
 ```sh
-# Frontend
+docker build -t llm-gateway .
+docker run -d --name llm-gateway -p 3000:3000 \
+  -v "$PWD/data:/data" \
+  -e SESSION_SECRET="$(openssl rand -hex 32)" \
+  llm-gateway
+```
+
+Mở <http://localhost:3000>; lần đầu, trang thiết lập sẽ yêu cầu tạo tài khoản
+root. Không cấu hình database thì gateway dùng SQLite tại `data/one-api.db`.
+
+Tiếp theo, trong giao diện quản trị:
+
+1. Thêm kênh ở `/channels`: base URL và API key của nhà cung cấp.
+2. Đặt giá model ở `/price-management`.
+3. Tạo API key ở `/keys`, rồi gọi thử:
+
+```sh
+curl http://localhost:3000/v1/chat/completions \
+  -H "Authorization: Bearer <API key>" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "<tên model>", "messages": [{"role": "user", "content": "Xin chào"}]}'
+```
+
+## Cấu hình
+
+Toàn bộ biến môi trường có trong [.env.example](.env.example). Các biến hay
+dùng:
+
+| Biến | Ý nghĩa |
+|---|---|
+| `SESSION_SECRET` | Khoá ký phiên đăng nhập. Đặt một chuỗi ngẫu nhiên cố định; nếu thay đổi, mọi phiên đăng nhập sẽ mất. |
+| `SQL_DSN` | Kết nối PostgreSQL hoặc MySQL. Bỏ trống để dùng SQLite (`SQLITE_PATH`). |
+| `LOG_SQL_DSN` | Database riêng cho log (tuỳ chọn). |
+| `REDIS_CONN_STRING` | Redis cho cache và rate limit (tuỳ chọn, nên có khi chạy thật). |
+| `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_TRUSTED_URL` | Đặt `true` và khai báo domain khi chạy sau HTTPS. |
+| `TRUSTED_PROXIES` | Địa chỉ reverse proxy được tin cậy, hoặc `none`. |
+| `PORT` | Cổng lắng nghe, mặc định `3000`. |
+
+Khi chạy thật, nên dùng PostgreSQL và Redis, đặt gateway sau reverse proxy có
+HTTPS và bật `SESSION_COOKIE_SECURE=true`.
+
+`GET /healthz` cho biết tiến trình còn sống; `GET /readyz` kiểm tra database,
+Redis và trạng thái khởi động. Hai endpoint này không thay cho kiểm tra nghiệp
+vụ.
+
+## Phát triển
+
+Cần Go `>= 1.26` và Bun `1.4.0` (đúng phiên bản trong `Dockerfile`).
+
+```sh
+# Backend, từ thư mục gốc repo
+go run .
+
+# Frontend, ở terminal khác
 cd web
 bun install --frozen-lockfile
 bun run dev
-
-# Backend (từ LLM-gateway/source)
-go run .
 ```
 
-Các biến môi trường thường dùng được liệt kê trong [.env.example](.env.example),
-bao gồm `PORT`, `FRONTEND_BASE_URL`, `SQL_DSN`/`SQLITE_PATH`, `LOG_SQL_DSN`,
-`REDIS_CONN_STRING`, session secret và các timeout/rate-limit liên quan.
+Khi `FRONTEND_BASE_URL` để trống, backend phục vụ bản frontend đã build; khi có
+giá trị, các route web chuyển hướng sang địa chỉ đó (ví dụ dev server).
 
-Khi `FRONTEND_BASE_URL` để trống, backend phục vụ frontend đã embed; khi có giá
-trị, các route web được redirect sang frontend đó. Mặc định cổng là `3000`.
-
-## Kiểm tra source
+### Kiểm tra
 
 ```sh
-# Từ LLM-gateway/source
-go test -mod=readonly -p 2 -timeout 90s ./...
-go test -mod=readonly -p 2 -timeout 90s github.com/TranNgocPhuongHieu/LLM-gateway/relaykit/...
-go build -mod=readonly -ldflags '-s -w' -o /tmp/llm-gateway-check .
+# Backend
+go test ./...
+(cd relaykit && go test ./...)
 
 # Frontend
 cd web
-bun run build:check
-node node_modules/vitest/vitest.mjs run --maxWorkers=1
+bun run build:check     # typecheck + build
+npx vitest run          # chạy bằng Node, như CI
 bun run lint
 ```
 
-Endpoint kiểm tra tiến trình là `GET /healthz`; `GET /readyz` kiểm tra trạng thái
-startup/drain, connection pool chính/log và Redis đã cấu hình. Hai endpoint này
-không thay thế kiểm tra nghiệp vụ API, billing hoặc dữ liệu.
+CI chạy test backend, relaykit, typecheck/build và vitest cho mọi pull request.
 
-## Lưu ý vận hành
+### Cấu trúc thư mục
 
-- Không chạy source candidate trực tiếp trên production để smoke-test; startup
-  có thể migrate schema và chạy background jobs.
-- Không xoá log, database mount, volume hoặc dữ liệu lịch sử chỉ vì một bộ lọc
-  dashboard đang không hiển thị chúng.
-- Thay đổi API route, JSON key, DB field, relay format và locale key được xem là
-  contract; cần kiểm tra cả backend, frontend và test liên quan.
-- README này mô tả source hiện tại; trạng thái deploy của từng môi trường phải
-  được xác nhận riêng bằng image/container, `/readyz` và các kiểm tra sau rollout.
-- Deploy production: `scripts/deploy.sh <commit>`, xem `ops/DEPLOY.md`.
+```text
+controller/   HTTP handler
+router/       đăng ký route API, relay và web
+middleware/   xác thực, phân quyền, rate limit, audit
+service/      chọn kênh, chuyển đổi, quota, billing, thanh toán
+model/        model GORM và truy vấn
+relay/        adaptor cho từng nhà cung cấp, retry và stream
+relaykit/     module Go riêng: DTO và chuyển đổi giao thức
+setting/      cấu hình hệ thống, giá và tỉ lệ
+web/          frontend React + TanStack Router, tiếng Việt và tiếng Anh
+ops/          tài liệu vận hành và deploy
+```
+
+Bản đồ code chi tiết cho người đóng góp và AI agent nằm trong
+[AGENTS.md](AGENTS.md).
+
+### Lưu ý khi sửa code
+
+- Route API, JSON key, cột database, định dạng relay và key trong
+  `web/src/i18n/locales/vi.json` là contract: đổi một bên thì phải kiểm tra cả
+  backend, frontend và test liên quan.
+- Khi khởi động, gateway tự migrate schema và chạy job nền. Đừng trỏ bản đang
+  thử nghiệm vào database production.
+
+## Vận hành
+
+Ghi chú cho bản đang chạy thật (deploy, quy ước credit, kiểm tra quota
+upstream, dashboard) nằm trong [ops/DEPLOY.md](ops/DEPLOY.md) và
+[ops/OPERATIONS.md](ops/OPERATIONS.md).
 
 ## Giấy phép
 
-Dự án được cấp phép theo [GNU Affero General Public License v3.0](./LICENSE).
-Các bản sửa đổi có giao diện phải giữ thông báo ghi công frontend theo yêu cầu
-của giấy phép và liên kết tới dự án gốc:
-<https://github.com/QuantumNous/new-api>.
-
-Dự án được phát triển dựa trên [One API](https://github.com/songquanpeng/one-api)
-(MIT License). Nếu chính sách tổ chức không cho phép AGPLv3, hãy xem các nghĩa
-vụ tương ứng trong `LICENSE` trước khi phân phối.
+Dự án dùng giấy phép [GNU Affero General Public License v3.0](./LICENSE). Bản
+sửa đổi có giao diện phải giữ thông báo ghi công frontend và liên kết tới dự án
+gốc <https://github.com/QuantumNous/new-api>, vốn phát triển từ
+[One API](https://github.com/songquanpeng/one-api) (MIT). Nếu tổ chức của bạn
+không chấp nhận AGPLv3, hãy đọc `LICENSE` trước khi phân phối.

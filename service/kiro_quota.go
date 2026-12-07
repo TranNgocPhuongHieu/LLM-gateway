@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -56,39 +57,33 @@ func IsKiroBaseURL(baseURL string) bool {
 	return false
 }
 
+// kiroQuotaWorkers bounds concurrent calls to the Kiro quota API. Kiro takes
+// 2-4 s per key, so checking keys one by one made the page wait for the sum.
+const kiroQuotaWorkers = 4
+
+var kiroQuotaURL = KiroQuotaURL
+
 func CheckKiroQuotas(ctx context.Context, credentials []KiroQuotaCredential) KiroQuotaReport {
-	report := KiroQuotaReport{Keys: make([]KiroQuotaKeyResult, 0, len(credentials))}
+	report := KiroQuotaReport{Keys: make([]KiroQuotaKeyResult, len(credentials))}
 	client := &http.Client{Timeout: 10 * time.Second}
-	for _, credential := range credentials {
-		row := KiroQuotaKeyResult{Label: credential.Label, Status: "error"}
-		var response map[string]any
-		if strings.TrimSpace(credential.APIKey) == "" {
-			row.Error = "Missing Kiro key"
-			report.Keys = append(report.Keys, row)
-			continue
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, KiroQuotaURL, nil)
-		if err == nil {
-			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(credential.APIKey))
-			resp, requestErr := client.Do(req)
-			if requestErr == nil {
-				defer resp.Body.Close()
-				if decodeErr := json.NewDecoder(resp.Body).Decode(&response); decodeErr != nil {
-					err = decodeErr
-				} else if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-					err = fmt.Errorf("Kiro returned HTTP %d", resp.StatusCode)
-				}
-			} else {
-				err = requestErr
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for range min(kiroQuotaWorkers, len(credentials)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				report.Keys[index] = checkKiroQuota(ctx, client, credentials[index])
 			}
-		}
-		if err != nil {
-			row.Error = err.Error()
-			report.Keys = append(report.Keys, row)
-			continue
-		}
-		row = parseKiroQuotaResult(credential.Label, response)
-		report.Keys = append(report.Keys, row)
+		}()
+	}
+	for index := range credentials {
+		jobs <- index
+	}
+	close(jobs)
+	workers.Wait()
+
+	for _, row := range report.Keys {
 		if row.Status == "ok" && row.QuotaMode != "token" {
 			report.TotalUsed += row.UsedCredits
 			if !row.Unlimited {
@@ -98,6 +93,37 @@ func CheckKiroQuotas(ctx context.Context, credentials []KiroQuotaCredential) Kir
 		}
 	}
 	return report
+}
+
+func checkKiroQuota(ctx context.Context, client *http.Client, credential KiroQuotaCredential) KiroQuotaKeyResult {
+	row := KiroQuotaKeyResult{Label: credential.Label, Status: "error"}
+	apiKey := strings.TrimSpace(credential.APIKey)
+	if apiKey == "" {
+		row.Error = "Missing Kiro key"
+		return row
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, kiroQuotaURL, nil)
+	if err != nil {
+		row.Error = err.Error()
+		return row
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := client.Do(req)
+	if err != nil {
+		row.Error = err.Error()
+		return row
+	}
+	defer resp.Body.Close()
+	var response map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
+		row.Error = err.Error()
+		return row
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		row.Error = fmt.Sprintf("Kiro returned HTTP %d", resp.StatusCode)
+		return row
+	}
+	return parseKiroQuotaResult(credential.Label, response)
 }
 
 func parseKiroQuotaResult(label string, response map[string]any) KiroQuotaKeyResult {

@@ -215,4 +215,3 @@ describe('AdminUsageTrackingCard', () => {
     expect(opusRows[0].textContent).toContain('9 credit')
   })
 })
-

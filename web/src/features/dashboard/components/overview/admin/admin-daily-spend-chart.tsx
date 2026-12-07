@@ -134,7 +134,7 @@ export function AdminDailySpendChart(props: {
               (DataExportInterval), so the latest requests show up late and the
               total can trail the log-based KPI cards. */}
           {' · '}
-          {t('Updates every few minutes')}
+          {t('Updates every minute')}
         </span>
       </div>
       <div className='mt-3 min-h-[280px]'>{body}</div>

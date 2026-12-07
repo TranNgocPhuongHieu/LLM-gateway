@@ -19,7 +19,12 @@ import {
   useWarningThreshold,
 } from './use-overview-usage'
 
-const CREDIT_FORMAT = { abbreviate: false, digitsLarge: 2, digitsSmall: 2 } as const
+// Shared with the balance card so both show the same balance.
+export const BALANCE_CREDIT_FORMAT = {
+  abbreviate: false,
+  digitsLarge: 2,
+  digitsSmall: 2,
+} as const
 
 export type LowBalanceState =
   | { reason: 'threshold'; balanceQuota: number; thresholdQuota: number }
@@ -56,14 +61,14 @@ export function LowBalanceBanner() {
   const low = useLowBalance()
   if (!low) return null
 
-  const balance = formatQuotaWithCredit(low.balanceQuota, CREDIT_FORMAT)
+  const balance = formatQuotaWithCredit(low.balanceQuota, BALANCE_CREDIT_FORMAT)
   // Explain why the banner is shown: under the user's threshold, or the
   // balance will run out soon at the recent spending rate.
   let detail: string
   if (low.reason === 'threshold') {
     detail = t('Balance {{balance}} · warning threshold {{threshold}}', {
       balance,
-      threshold: formatQuotaWithCredit(low.thresholdQuota, CREDIT_FORMAT),
+      threshold: formatQuotaWithCredit(low.thresholdQuota, BALANCE_CREDIT_FORMAT),
     })
   } else {
     detail =

@@ -89,12 +89,14 @@ describe('AdminUsageTrackingCard', () => {
   it('shows each customer success rate and splits client cancels', async () => {
     renderCard()
 
-    // Client cancels are already outside total and errors: 190 / 200.
-    expect(await screen.findByText('95.0% success')).toBeTruthy()
+    // Client cancels are already outside total and errors: 190 / 200. At the
+    // 5% error line the KPI cards use, the rate is still green.
+    const alice = await screen.findByText('95% success')
+    expect(alice.className).toContain('text-emerald-600')
     expect(
       screen.getByText('3 no upstream response · 7 other errors · 8 client cancelled (not counted)')
     ).toBeTruthy()
-    expect(screen.getByText('100.0% success')).toBeTruthy()
+    expect(screen.getByText('100% success')).toBeTruthy()
     expect(mocks.summary).toHaveBeenCalledWith(
       expect.objectContaining({ exclude_internal: true })
     )
@@ -115,6 +117,24 @@ describe('AdminUsageTrackingCard', () => {
     expect(await screen.findByText('2 client cancelled (not counted)')).toBeTruthy()
     // Only alice has a success rate; bob has nothing to divide by.
     expect(screen.getAllByText(/% success/)).toHaveLength(1)
+  })
+
+  it('marks a success rate under 90% red and keeps a small share visible', async () => {
+    mocks.summary.mockResolvedValue({
+      success: true,
+      data: {
+        requests_by_user: [
+          { user_id: 7, username: 'alice', total: 100, errors: 7, cancelled: 0, no_response: 0 },
+          { user_id: 8, username: 'bob', total: 10, errors: 2, cancelled: 0, no_response: 0 },
+        ],
+      },
+    })
+    renderCard()
+
+    expect((await screen.findByText('93% success')).className).toContain('text-amber-600')
+    expect(screen.getByText('80% success').className).toContain('text-red-600')
+    // bob spent 250,000 of 37,708,114 quota: 0.7%, not a rounded 1%.
+    expect(screen.getByText(/· 0\.7%/)).toBeTruthy()
   })
 
   it('ranks customers in credits, never raw quota units', async () => {
@@ -159,8 +179,8 @@ describe('AdminUsageTrackingCard', () => {
     })
     renderCard()
 
-    // 12 equal customers: each is 1/12 = 8%, although only the top 10 are drawn.
-    expect((await screen.findAllByText(/· 8%/)).length).toBe(10)
+    // 12 equal customers: each is 1/12 = 8.3%, although only the top 10 are drawn.
+    expect((await screen.findAllByText(/· 8\.3%/)).length).toBe(10)
     expect(screen.getAllByRole('listitem')).toHaveLength(10)
   })
 })

@@ -82,12 +82,14 @@ describe('RecentErrorsCard', () => {
     )
   })
 
-  it('names client cancels and a silent model instead of a server error', async () => {
+  it('names a silent model and lists client cancels apart, not as errors', async () => {
     mocks.summary.mockResolvedValue({
       success: true,
       data: {
         total: 5,
         truncated: false,
+        // The exact cancel count wins over the grouped one.
+        cancelled: 6,
         categories: [
           { category: 'client_cancelled', count: 4, last_at: 1_700_000_000, model_name: 'claude-x' },
           { category: 'upstream_no_response', count: 1, last_at: 1_700_000_100, model_name: 'claude-x' },
@@ -96,9 +98,27 @@ describe('RecentErrorsCard', () => {
     })
     renderCard()
 
-    expect(await screen.findByText('Cancelled by the client')).toBeTruthy()
-    expect(screen.getByText('No response from the model')).toBeTruthy()
+    expect(await screen.findByText('No response from the model')).toBeTruthy()
     expect(screen.queryByText('Server error')).toBeNull()
+    expect(screen.queryByText('Cancelled by the client')).toBeNull()
+    expect(screen.getByText('6 cancelled by your app, not counted as errors')).toBeTruthy()
+  })
+
+  it('shows the empty state with a cancel note when the client only cancelled', async () => {
+    mocks.summary.mockResolvedValue({
+      success: true,
+      data: {
+        total: 2,
+        truncated: false,
+        categories: [
+          { category: 'client_cancelled', count: 2, last_at: 1_700_000_000, model_name: 'claude-x' },
+        ],
+      },
+    })
+    renderCard()
+
+    expect(await screen.findByText('No errors in this period')).toBeTruthy()
+    expect(screen.getByText('2 cancelled by your app, not counted as errors')).toBeTruthy()
   })
 
   it('shows the empty state when no errors were recorded', async () => {

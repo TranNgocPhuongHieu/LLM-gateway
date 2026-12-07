@@ -259,11 +259,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		retryLogStr := fmt.Sprintf("重试：%s", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(useChannel)), "->"), "[]"))
 		logger.LogInfo(c, retryLogStr)
 	}
-	if newAPIError != nil {
+	if countsAsPerfFailure(newAPIError) {
 		gopool.Go(func() {
 			perfmetrics.RecordRelaySample(relayInfo, false, 0)
 		})
 	}
+}
+
+// countsAsPerfFailure reports whether a final relay error is recorded as a
+// failed performance sample. A client cancel says nothing about the model's
+// health, so it stays out of the success rate, as in the admin overview.
+func countsAsPerfFailure(err *types.NewAPIError) bool {
+	return err != nil && err.GetErrorCode() != errorCodeClientClosedRequest
 }
 
 func shouldRetryRelayAttempt(c *gin.Context, info *relaycommon.RelayInfo, err *types.NewAPIError, remaining int) bool {

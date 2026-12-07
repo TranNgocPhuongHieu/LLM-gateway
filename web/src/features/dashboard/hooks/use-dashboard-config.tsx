@@ -47,7 +47,7 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
   return [
     {
       key: 'count',
-      title: t('Total Count'),
+      title: t('Successful requests'),
       description: '',
       icon: Hash,
       iconTone: 'info',
@@ -55,7 +55,7 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
     },
     {
       key: 'quota',
-      title: t('Total Quota'),
+      title: t('Credits spent'),
       description: '',
       icon: Coins,
       iconTone: 'success',
@@ -64,7 +64,7 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
     {
       key: 'tokens',
       title: t('Total Tokens'),
-      description: '',
+      description: t('Input + output, excluding Claude cache reads'),
       icon: Layers,
       iconTone: 'chart-4',
       getValue: (stat) => stat?.tpm ?? 0,
@@ -72,7 +72,7 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
     {
       key: 'avgRpm',
       title: t('Average RPM'),
-      description: t('Requests per minute'),
+      description: t('Requests per minute in the selected range'),
       icon: Gauge,
       iconTone: 'chart-2',
       getValue: (stat, timeRangeMinutes = 1) =>
@@ -81,7 +81,7 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
     {
       key: 'avgTpm',
       title: t('Average TPM'),
-      description: t('Tokens per minute'),
+      description: t('Tokens per minute in the selected range'),
       icon: Zap,
       iconTone: 'warning',
       getValue: (stat, timeRangeMinutes = 1) =>

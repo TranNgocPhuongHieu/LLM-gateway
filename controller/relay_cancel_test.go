@@ -174,3 +174,24 @@ func TestProcessChannelErrorRecordsCancelCause(t *testing.T) {
 		})
 	}
 }
+
+func TestCountsAsPerfFailureSkipsClientCancels(t *testing.T) {
+	clientCancel := classifyCancelledRelayError(clientCanceledStreamError(), true, 4, 20*time.Second)
+	silentUpstream := classifyCancelledRelayError(clientCanceledStreamError(), true, 0, 90*time.Second)
+	for _, tc := range []struct {
+		name string
+		err  *types.NewAPIError
+		want bool
+	}{
+		{"client cancel", clientCancel, false},
+		{"upstream sent nothing", silentUpstream, true},
+		{"gateway 502", types.NewOpenAIError(errors.New("interrupted"), types.ErrorCodeBadResponse, http.StatusBadGateway), true},
+		{"success", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := countsAsPerfFailure(tc.err); got != tc.want {
+				t.Fatalf("countsAsPerfFailure = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

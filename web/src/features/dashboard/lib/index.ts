@@ -25,6 +25,7 @@ export {
   getSavedChartPreferences,
   saveChartPreferences,
   buildDefaultDashboardFilters,
+  getDashboardRange,
 } from './filters'
 export {
   getLatencyColorClass,
@@ -40,5 +41,5 @@ export {
   flowSankeyDatumValue,
   getFlowStages,
 } from './flow'
-export { safeDivide, calculateDashboardStats } from './stats'
+export { safeDivide, calculateDashboardStats, elapsedMinutes } from './stats'
 export { getPreviewText } from './text'

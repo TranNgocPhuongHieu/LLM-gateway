@@ -77,6 +77,22 @@ export function getDefaultTimeRange(): { start: Date; end: Date } {
   return { start, end }
 }
 
+export interface LogsTimeRange {
+  startMs?: number
+  endMs?: number
+}
+
+/**
+ * Fill startTime/endTime from `range` when the search sets neither, so a
+ * default range applies without being written into the URL.
+ */
+export function withDefaultTimeRange<
+  T extends { startTime?: number; endTime?: number },
+>(search: T, range?: LogsTimeRange): T {
+  if (!range || search.startTime || search.endTime) return search
+  return { ...search, startTime: range.startMs, endTime: range.endMs }
+}
+
 /**
  * Convert milliseconds timestamp to seconds for API
  */

@@ -54,12 +54,14 @@ const (
 	idataRiverDefaultMaxUSD = 225
 	idataRiverHardMaxUSD    = 1000
 	idataRiverCatalogTTL    = time.Minute
+	idataRiverProjectType   = "MANUAL"
 )
 
-// IDataRiver sells one consumable SKU whose items are each worth 1 USD of
-// wallet credit. A top-up of N USD is an order of quantity N, so the amount is
-// chosen freely in whole dollars. Repeat-sale ("reuse") SKUs allow only one
-// item per order, so the SKU must be "consumable" with enough stock.
+// IDataRiver sells one SKU of a Manual Service (MANUAL) project; each unit is
+// worth 1 USD of wallet credit. A top-up of N USD is an order of quantity N,
+// so the amount is chosen freely in whole dollars. MANUAL SKUs need no data
+// items and their stock is a merchant-set number, unlike DIGITAL SKUs
+// (consumable stock must be uploaded; repeat-sale sells one item per order).
 //
 // The SKU's fixed price on iDataRiver (e.g. 1.04 = 4% service surcharge) is
 // the single source of truth: it is read from the Merchant API, never
@@ -112,12 +114,11 @@ func validUnitPrice(price decimal.Decimal) bool {
 }
 
 type idataRiverSKU struct {
-	ID       string      `json:"id"`
-	Project  string      `json:"project"`
-	Status   string      `json:"status"`
-	ItemType string      `json:"itemType"`
-	Stock    json.Number `json:"stock"`
-	Order    struct {
+	ID      string      `json:"id"`
+	Project string      `json:"project"`
+	Status  string      `json:"status"`
+	Stock   json.Number `json:"stock"`
+	Order   struct {
 		MaxQuantity json.Number `json:"maxQuantity"`
 	} `json:"order"`
 }
@@ -158,9 +159,6 @@ func (p IDataRiver) fetchCatalog(ctx context.Context) (idataRiverCatalog, error)
 	if sku.ID != p.sku || (sku.Project != "" && sku.Project != p.project) || sku.Status != "ONLINE" {
 		return idataRiverCatalog{}, errors.New("iDataRiver SKU is not online for this project")
 	}
-	if sku.ItemType != "consumable" {
-		return idataRiverCatalog{}, errors.New("iDataRiver SKU must be consumable to sell quantity > 1")
-	}
 	maxUnits, ok := wholeNumber(sku.Stock)
 	if !ok {
 		return idataRiverCatalog{}, errors.New("iDataRiver SKU stock is unknown")
@@ -172,8 +170,8 @@ func (p IDataRiver) fetchCatalog(ctx context.Context) (idataRiverCatalog, error)
 	if err := p.call(ctx, http.MethodGet, "/project/detail?id="+url.QueryEscape(p.project), nil, &project); err != nil {
 		return idataRiverCatalog{}, err
 	}
-	if project.ID != p.project || project.Type != "DIGITAL" {
-		return idataRiverCatalog{}, errors.New("iDataRiver project is not the configured DIGITAL project")
+	if project.ID != p.project || project.Type != idataRiverProjectType {
+		return idataRiverCatalog{}, errors.New("iDataRiver project is not the configured MANUAL project")
 	}
 	scope := ""
 	for _, s := range project.SKUs {
@@ -408,7 +406,7 @@ func (p IDataRiver) getOrder(ctx context.Context, id string) (idataRiverOrder, e
 
 func (o idataRiverOrder) matches(row model.IDataRiverPayment) bool {
 	return row.ProviderOrderID != nil && o.ID == *row.ProviderOrderID &&
-		o.Merchant == row.MerchantID && o.ProjectType == "DIGITAL" &&
+		o.Merchant == row.MerchantID && o.ProjectType == idataRiverProjectType &&
 		o.Project.ID == row.ProjectID && o.SKU.ID == row.SKUID &&
 		o.Coupon == "" && moneyEquals(o.Quantity, strconv.Itoa(row.Units)) && moneyEquals(o.Price, row.PriceUSD)
 }

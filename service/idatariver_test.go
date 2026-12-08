@@ -33,8 +33,9 @@ type idataRiverMock struct {
 	payAmount    string
 	receipt      string
 	createFailed bool
-	itemType     string
+	projectType  string
 	stock        string
+	globalPrice  bool // live setup: one global fixed pricing, SKU pricingScope global
 	unitPrice    string
 	catalogCalls int
 }
@@ -71,7 +72,7 @@ func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
 		if r.URL.Query().Get("id") != "provider-order" {
 			m.t.Error("verification queried a different order")
 		}
-		out = `{"id":"provider-order","merchant":"merchant","projectType":"DIGITAL","project":{"id":"project"},"sku":{"id":"sku"},"quantity":5,"price":` + m.price +
+		out = `{"id":"provider-order","merchant":"merchant","projectType":"` + m.projectType + `","project":{"id":"project"},"sku":{"id":"sku"},"quantity":5,"price":` + m.price +
 			`,"status":"` + m.status + `","paymentFeeCovered":false,"mPayments":[{"enabled":true,"isPlatform":true,"method":"` + m.method + `","ratioRange":"6.0%"}]}`
 	case "POST /mapi/order/pay":
 		m.pays++
@@ -87,12 +88,18 @@ func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
 		if r.URL.Query().Get("id") != "sku" {
 			m.t.Error("catalog queried a different SKU")
 		}
-		out = `{"id":"sku","project":"project","status":"ONLINE","itemType":"` + m.itemType + `","stock":` + m.stock + `,"order":{"maxQuantity":` + m.stock + `,"quantity":1}}`
+		// Shape of a live MANUAL SKU: no itemType, stock returned even when hidden.
+		out = `{"id":"sku","project":"project","status":"ONLINE","sold":0,"stock":` + m.stock + `,"hiddenStock":true,"order":{"maxQuantity":` + m.stock + `,"quantity":1}}`
 	case "GET /mapi/project/detail":
 		if r.URL.Query().Get("id") != "project" {
 			m.t.Error("catalog queried a different project")
 		}
-		out = `{"id":"project","type":"DIGITAL","skus":[{"id":"sku","pricingScope":"specific"},{"id":"other","pricingScope":"specific"}],"pricings":[` +
+		if m.globalPrice {
+			out = `{"id":"project","type":"` + m.projectType + `","skus":[{"id":"sku","pricingScope":"global"}],"pricings":[` +
+				`{"status":"ONLINE","scope":"global","policy":"fixed","price":` + m.unitPrice + `,"scopeItems":null}]}`
+			break
+		}
+		out = `{"id":"project","type":"` + m.projectType + `","skus":[{"id":"sku","pricingScope":"specific"},{"id":"other","pricingScope":"specific"}],"pricings":[` +
 			`{"status":"ONLINE","scope":"specific","policy":"fixed","price":9.99,"scopeItems":["other"]},` +
 			`{"status":"OFFLINE","scope":"specific","policy":"fixed","price":1.50,"scopeItems":["sku"]},` +
 			`{"status":"ONLINE","scope":"specific","policy":"fixed","price":` + m.unitPrice + `,"scopeItems":["sku"]}]}`
@@ -142,7 +149,7 @@ func setupIDataRiverMock(t *testing.T) (IDataRiver, *idataRiverMock, int) {
 		t.Fatal(err)
 	}
 	mock := &idataRiverMock{t: t, status: "NEW", method: "alipay", price: "5.20", payAmount: "39.63", receipt: fixtureReceipt,
-		itemType: "consumable", stock: "10000", unitPrice: "1.04"}
+		projectType: "MANUAL", stock: "10000", unitPrice: "1.04"}
 	resetIDataRiverCatalogCache()
 	t.Cleanup(resetIDataRiverCatalogCache)
 	p := IDataRiver{merchant: "merchant", project: "project", sku: "sku", publicURL: "https://wallet.example",
@@ -266,6 +273,8 @@ func TestIDataRiverMockFailClosed(t *testing.T) {
 		}, model.IDataRiverReview},
 		{"wrong captured amount", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "39.63", "39.62", 1) }, model.IDataRiverReview},
 		{"wrong captured currency", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "CNY", "USD", 1) }, model.IDataRiverReview},
+		{"order no longer MANUAL", func(m *idataRiverMock) { m.projectType = "DIGITAL" }, model.IDataRiverReview},
+		{"undocumented delivery status", func(m *idataRiverMock) { m.status = "DELIVERING" }, model.IDataRiverReview},
 		{"expired", func(m *idataRiverMock) { m.status = "EXPIRED" }, model.IDataRiverExpired},
 		{"refund before credit", func(m *idataRiverMock) { m.status = "REFUND" }, model.IDataRiverRefund},
 	} {
@@ -414,7 +423,7 @@ func TestIDataRiverLimitsFollowLiveSKU(t *testing.T) {
 		name   string
 		change func(*idataRiverMock)
 	}{
-		{"repeat-sale SKU", func(m *idataRiverMock) { m.itemType = "reuse" }},
+		{"DIGITAL project", func(m *idataRiverMock) { m.projectType = "DIGITAL" }},
 		{"out of stock", func(m *idataRiverMock) { m.stock = "0" }},
 		{"surcharge above 20%", func(m *idataRiverMock) { m.unitPrice = "1.25" }},
 		{"price below credit value", func(m *idataRiverMock) { m.unitPrice = "0.99" }},
@@ -430,6 +439,15 @@ func TestIDataRiverLimitsFollowLiveSKU(t *testing.T) {
 				t.Fatalf("checkout must stop before order/add: %v", err)
 			}
 		})
+	}
+}
+
+func TestIDataRiverGlobalPricingOnManualProject(t *testing.T) {
+	p, mock, _ := setupIDataRiverMock(t)
+	mock.globalPrice, mock.stock = true, "999999"
+	got, ok := p.Limits(t.Context())
+	if !ok || got.MaxUSD != 225 || got.UnitPriceUSD != "1.04" || got.SurchargePercent != "4" {
+		t.Fatalf("live MANUAL setup must be sellable up to the configured max: %+v %v", got, ok)
 	}
 }
 

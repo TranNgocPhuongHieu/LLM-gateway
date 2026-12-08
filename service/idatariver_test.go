@@ -482,3 +482,45 @@ func TestIDataRiverCheckoutRecordsOutcomeAfterClientDisconnect(t *testing.T) {
 		t.Fatalf("outcome not recorded after disconnect: %+v, %v", got, err)
 	}
 }
+
+func TestIDataRiverRetriesOnlyReadsAfterTransportError(t *testing.T) {
+	for _, tc := range []struct {
+		method    string
+		wantCalls int
+		wantErr   bool
+	}{
+		{http.MethodGet, 2, false},
+		{http.MethodPost, 1, true},
+	} {
+		calls := 0
+		p := IDataRiver{secret: "fixture-only", client: &http.Client{Timeout: time.Second, Transport: idataRiverTransport(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				return nil, errors.New("connection reset by peer")
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":0,"result":{}}`)), Header: http.Header{}}, nil
+		})}}
+		var input any
+		if tc.method == http.MethodPost {
+			input = map[string]string{"k": "v"}
+		}
+		var out map[string]any
+		err := p.call(t.Context(), tc.method, "/order/info?id=x", input, &out)
+		if calls != tc.wantCalls || (err != nil) != tc.wantErr {
+			t.Fatalf("%s: calls=%d err=%v, want calls=%d err=%v", tc.method, calls, err, tc.wantCalls, tc.wantErr)
+		}
+	}
+}
+
+func TestIDataRiverReadRetryStopsWhenContextIsDone(t *testing.T) {
+	calls := 0
+	ctx, cancel := context.WithCancel(t.Context())
+	p := IDataRiver{secret: "fixture-only", client: &http.Client{Timeout: time.Second, Transport: idataRiverTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		cancel()
+		return nil, errors.New("connection reset by peer")
+	})}}
+	if err := p.call(ctx, http.MethodGet, "/project/detail?id=x", nil, &map[string]any{}); err == nil || calls != 1 {
+		t.Fatalf("calls=%d err=%v, want one call and an error", calls, err)
+	}
+}

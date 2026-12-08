@@ -54,6 +54,7 @@ const (
 	idataRiverDefaultMaxUSD = 225
 	idataRiverHardMaxUSD    = 1000
 	idataRiverCatalogTTL    = time.Minute
+	idataRiverRetryDelay    = 200 * time.Millisecond
 	idataRiverProjectType   = "MANUAL"
 )
 
@@ -325,7 +326,18 @@ func (p IDataRiver) call(ctx context.Context, method, path string, input, output
 		req.Header.Set("Content-Type", "application/json")
 	}
 	res, err := p.client.Do(req)
+	// Reads are idempotent, so a GET that failed in transport (connection
+	// reset, DNS hiccup) is tried once more; writes are never retried.
+	if err != nil && method == http.MethodGet && ctx.Err() == nil {
+		common.SysError("iDataRiver GET failed, retrying once: " + err.Error())
+		select {
+		case <-ctx.Done():
+		case <-time.After(idataRiverRetryDelay):
+			res, err = p.client.Do(req.Clone(ctx))
+		}
+	}
 	if err != nil {
+		common.SysError("iDataRiver " + method + " request did not complete: " + err.Error())
 		return errors.New("iDataRiver request did not complete")
 	}
 	defer res.Body.Close()

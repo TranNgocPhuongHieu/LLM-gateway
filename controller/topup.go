@@ -9,6 +9,7 @@ import (
 
 	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
 	"github.com/TranNgocPhuongHieu/LLM-gateway/model"
+	"github.com/TranNgocPhuongHieu/LLM-gateway/service"
 	"github.com/TranNgocPhuongHieu/LLM-gateway/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
@@ -29,9 +30,12 @@ func GetTopUpInfo(c *gin.Context) {
 			}
 		}
 	}
+	idataRiverLimits, idataRiverEnabled := service.IDataRiverFromEnv().Limits(c.Request.Context())
 	data := gin.H{
 		"enable_sepay_topup":               sepayConfig.Enabled && sepayConfig.Environment == "production" && complianceConfirmed,
 		"enable_binance_topup":             binanceEnabled,
+		"enable_idatariver_topup":          idataRiverEnabled,
+		"idatariver":                       idataRiverLimits,
 		"binance_addresses":                binanceAddresses,
 		"binance_min_usdt":                 binanceConfig.MinUSDT,
 		"binance_max_usdt":                 binanceConfig.MaxUSDT,
@@ -75,6 +79,10 @@ func GetUserTopUps(c *gin.Context) {
 	}
 	if err := model.EnrichBinanceTopUps(topups); err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if err := model.EnrichIDataRiverTopUps(topups, false); err != nil {
+		common.ApiErrorMsg(c, "Unable to read iDataRiver order")
 		return
 	}
 	if err := model.EnrichTopUpUsernames(topups); err != nil {
@@ -136,7 +144,7 @@ func parseAdminTopUpListQuery(c *gin.Context, now time.Time) (adminTopUpListQuer
 	}
 	switch method := c.Query("payment_method"); method {
 	case "", "all":
-	case model.AdminTopUpMethodSepay, model.AdminTopUpMethodBinance:
+	case model.AdminTopUpMethodSepay, model.AdminTopUpMethodBinance, model.PaymentProviderIDataRiver:
 		query.filter.PaymentMethod = method
 	default:
 		return query, fmt.Errorf("invalid payment_method: %q", method)
@@ -209,6 +217,10 @@ func GetAllTopUps(c *gin.Context) {
 	}
 	if err := model.EnrichBinanceTopUps(topups); err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if err := model.EnrichIDataRiverTopUps(topups, true); err != nil {
+		common.ApiErrorMsg(c, "Unable to read iDataRiver order")
 		return
 	}
 	if err := model.EnrichTopUpUsernames(topups); err != nil {

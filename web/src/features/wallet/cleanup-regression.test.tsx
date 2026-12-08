@@ -49,7 +49,7 @@ afterEach(() => {
 Object.defineProperty(window, 'matchMedia', { writable: true, value: () => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() }) });
 
 describe("wallet cleanup preserves supported payment paths", () => {
-  it("offers only Bank QR and USDT top-ups and refreshes after a SePay payment", async () => {
+  it("keeps iDataRiver hidden by default and refreshes after a SePay payment", async () => {
     render(<Wallet />);
     await screen.findByText("Balance: 456");
     expect(getSelf).toHaveBeenCalledTimes(1);
@@ -66,6 +66,19 @@ describe("wallet cleanup preserves supported payment paths", () => {
     expect(screen.getByText('Inline top-up history: 1')).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "USDT" }));
     expect(screen.getByText("USDT checkout")).toBeTruthy();
+  });
+  it("offers iDataRiver only when allowed by the backend", async () => {
+    const previous = mocks.topupInfo;
+    mocks.topupInfo = { ...previous, enable_idatariver_topup: true, idatariver: { min_usd: 1, max_usd: 225, unit_price_usd: "1.04", surcharge_percent: "4", credits_per_usd: 26 } };
+    try {
+      render(<Wallet />);
+      await userEvent.click(await screen.findByRole("button", { name: "Alipay" }));
+      expect(screen.getByRole("button", { name: "Tạo đơn thanh toán" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Bank QR" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "USDT" })).toBeTruthy();
+    } finally {
+      mocks.topupInfo = previous;
+    }
   });
   it("hides the USDT tab when Binance top-up is unavailable", async () => {
     mocks.topupInfo = { enable_sepay_topup: true, enable_binance_topup: false };

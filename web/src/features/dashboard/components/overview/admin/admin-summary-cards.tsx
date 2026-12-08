@@ -31,6 +31,7 @@ const METHOD_LABELS: Record<string, string> = {
   sepay: 'SePay',
   usdt: 'USDT',
   binance: 'USDT',
+  idatariver: 'iDataRiver',
 }
 
 function topupMethodLabel(method: string): string {

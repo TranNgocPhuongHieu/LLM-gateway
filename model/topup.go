@@ -12,19 +12,20 @@ import (
 )
 
 type TopUp struct {
-	Id              int           `json:"id"`
-	UserId          int           `json:"user_id" gorm:"index"`
-	Amount          int64         `json:"amount"`
-	Money           float64       `json:"money"`
-	TradeNo         string        `json:"trade_no" gorm:"unique;type:varchar(255);index"`
-	PaymentMethod   string        `json:"payment_method" gorm:"type:varchar(50)"`
-	PaymentProvider string        `json:"payment_provider" gorm:"type:varchar(50);default:''"`
-	CreateTime      int64         `json:"create_time"`
-	CompleteTime    int64         `json:"complete_time"`
-	Status          string        `json:"status"`
-	Sepay           *SepayPayment `json:"sepay,omitempty" gorm:"-"`
-	Binance         *BinanceTopUp `json:"binance,omitempty" gorm:"-"`
-	Username        string        `json:"username,omitempty" gorm:"-"`
+	Id              int                `json:"id"`
+	UserId          int                `json:"user_id" gorm:"index"`
+	Amount          int64              `json:"amount"`
+	Money           float64            `json:"money"`
+	TradeNo         string             `json:"trade_no" gorm:"unique;type:varchar(255);index"`
+	PaymentMethod   string             `json:"payment_method" gorm:"type:varchar(50)"`
+	PaymentProvider string             `json:"payment_provider" gorm:"type:varchar(50);default:''"`
+	CreateTime      int64              `json:"create_time"`
+	CompleteTime    int64              `json:"complete_time"`
+	Status          string             `json:"status"`
+	Sepay           *SepayPayment      `json:"sepay,omitempty" gorm:"-"`
+	Binance         *BinanceTopUp      `json:"binance,omitempty" gorm:"-"`
+	IDataRiver      *IDataRiverHistory `json:"idatariver,omitempty" gorm:"-"`
+	Username        string             `json:"username,omitempty" gorm:"-"`
 }
 
 type TopUpSummary struct {
@@ -79,6 +80,7 @@ func sumSuccessfulTopUpVND(todayStart, todayEnd int64) (collected float64, today
 	err = DB.Model(&TopUp{}).
 		Joins("LEFT JOIN sepay_payments ON sepay_payments.top_up_id = top_ups.id").
 		Where("top_ups.status = ?", common.TopUpStatusSuccess).
+		Where("COALESCE(top_ups.payment_provider, '') <> ?", PaymentProviderIDataRiver).
 		Select("COALESCE(SUM("+topUpVNDExpr+"), 0) AS collected, "+
 			"COALESCE(SUM(CASE WHEN top_ups.create_time >= ? AND top_ups.create_time < ? THEN "+topUpVNDExpr+" ELSE 0 END), 0) AS today",
 			todayStart, todayEnd).
@@ -316,12 +318,12 @@ const (
 // USDT orders in these states need manual action.
 var adminTopUpBinanceReviewStatuses = []string{"review", "partial", "matched", "expired"}
 
-// scopeAdminNeedsReview keeps unsuccessful top-ups whose USDT order is in a
-// review state or whose SePay payment is flagged for manual review.
+// Refunds reported after quota was added remain successful in the top-up
+// ledger, but still need staff review.
 func scopeAdminNeedsReview(db *gorm.DB) *gorm.DB {
 	return db.Where(
-		"top_ups.status <> ? AND (EXISTS (SELECT 1 FROM binance_top_ups WHERE binance_top_ups.top_up_id = top_ups.id AND binance_top_ups.status IN ?) OR EXISTS (SELECT 1 FROM sepay_payments sp_review WHERE sp_review.top_up_id = top_ups.id AND sp_review.verification_status = ?))",
-		common.TopUpStatusSuccess, adminTopUpBinanceReviewStatuses, SepayVerificationReview,
+		"((top_ups.status <> ? AND (EXISTS (SELECT 1 FROM binance_top_ups WHERE binance_top_ups.top_up_id = top_ups.id AND binance_top_ups.status IN ?) OR EXISTS (SELECT 1 FROM sepay_payments sp_review WHERE sp_review.top_up_id = top_ups.id AND sp_review.verification_status = ?))) OR EXISTS (SELECT 1 FROM idatariver_payments idr WHERE idr.top_up_id = top_ups.id AND idr.status IN ?))",
+		common.TopUpStatusSuccess, adminTopUpBinanceReviewStatuses, SepayVerificationReview, []string{IDataRiverReview, IDataRiverRefund},
 	)
 }
 
@@ -373,6 +375,8 @@ func ListAdminTopUps(filter AdminTopUpFilter, pageInfo *common.PageInfo) (topups
 		query = query.Where("top_ups.payment_provider = ?", PaymentProviderSepay)
 	case AdminTopUpMethodBinance:
 		query = query.Where("top_ups.id IN (?)", DB.Model(&BinanceTopUp{}).Select("top_up_id"))
+	case PaymentProviderIDataRiver:
+		query = query.Where("top_ups.payment_provider = ?", PaymentProviderIDataRiver)
 	default:
 		return nil, 0, fmt.Errorf("unsupported top-up payment method filter: %q", filter.PaymentMethod)
 	}

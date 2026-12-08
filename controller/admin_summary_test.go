@@ -49,7 +49,7 @@ func setupAdminSummaryControllerDB(t *testing.T) {
 		_ = conn.Close()
 	})
 	if err := db.AutoMigrate(&model.User{}, &model.ExternalIdentityClaim{}, &model.TopUp{},
-		&model.SepayPayment{}, &model.BinanceTopUp{}, &model.BinanceDeposit{}, &model.Log{}); err != nil {
+		&model.SepayPayment{}, &model.BinanceTopUp{}, &model.BinanceDeposit{}, &model.IDataRiverPayment{}, &model.Log{}); err != nil {
 		t.Fatal(err)
 	}
 }

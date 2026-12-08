@@ -21,6 +21,7 @@ import {
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useDebounce } from "@/hooks/use-debounce";
 import type { TopupRecord } from "@/features/wallet/types";
+import { getPaymentMethodName } from "@/features/wallet/lib/billing";
 import { api } from "@/lib/api";
 
 type UnclaimedDeposit = {
@@ -37,9 +38,10 @@ export function formatUsdt(value: string, locale: string) {
   return locale.startsWith("vi") ? compact.replace(".", ",") : compact;
 }
 export const needsReview = (r: TopupRecord) =>
-  r.status !== "success" &&
+  r.idatariver?.status === "refund" || r.idatariver?.status === "review" ||
+  (r.status !== "success" &&
   (["review", "partial", "matched", "expired"].includes(r.binance?.status ?? "") ||
-    r.sepay?.verification_status === "review");
+    r.sepay?.verification_status === "review"));
 
 export const canConfirmBank = (r: TopupRecord) =>
   r.payment_provider === "sepay" && r.sepay?.flow === "bank" &&
@@ -66,6 +68,8 @@ export const canCancelOrder = (r: TopupRecord) => {
 };
 
 export function statusKey(r: TopupRecord) {
+  if (r.idatariver?.status === "refund") return "Refund pending manual review";
+  if (r.idatariver?.status === "review") return "Manual review required";
   if (r.status === "success") return "Successful";
   if (
     r.binance?.status === "voided" ||
@@ -534,6 +538,8 @@ export function TopupManagementTable() {
                       ? t("All transactions")
                       : method === "binance"
                         ? "USDT"
+                        : method === "idatariver"
+                          ? "Alipay (iDataRiver)"
                         : "SePay QR"}
                   </SelectValue>
                 </SelectTrigger>
@@ -541,6 +547,7 @@ export function TopupManagementTable() {
                   <SelectItem value="all">{t("All transactions")}</SelectItem>
                   <SelectItem value="sepay">SePay QR</SelectItem>
                   <SelectItem value="binance">USDT</SelectItem>
+                  <SelectItem value="idatariver">Alipay (iDataRiver)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -621,7 +628,7 @@ export function TopupManagementTable() {
                               ? `USDT · ${b.network}`
                               : r.payment_provider === "sepay"
                                 ? "SePay QR"
-                                : r.payment_method}
+                                : getPaymentMethodName(r.payment_method, t)}
                           </div>
                           {b?.deposit?.tx_id && (
                             <div
@@ -631,12 +638,21 @@ export function TopupManagementTable() {
                               {b.deposit.tx_id}
                             </div>
                           )}
+                          {r.idatariver?.provider_order_id && (
+                            <div className="text-xs text-muted-foreground" title={r.idatariver.provider_order_id}>
+                              {short(r.idatariver.provider_order_id)}
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 text-right tabular-nums">
                           <div className="whitespace-nowrap">
                             {b
                               ? `${formatUsdt(b.amount_usdt, locale)} USDT`
-                              : `${money.format(r.money)} VND`}
+                              : r.idatariver
+                                ? r.idatariver.pay_amount && r.idatariver.pay_currency
+                                  ? `${r.idatariver.pay_amount} ${r.idatariver.pay_currency}`
+                                  : "—"
+                                : `${money.format(r.money)} VND`}
                           </div>
                           {b && (
                             <div className="text-xs text-muted-foreground">
@@ -657,6 +673,9 @@ export function TopupManagementTable() {
                           </Badge>
                         </td>
                         <td className="px-3">
+                          {r.idatariver?.review_reason && (
+                            <div className="max-w-48 break-all text-xs text-muted-foreground">{r.idatariver.review_reason}</div>
+                          )}
                           {canConfirmBank(r) && (
                             <Button
                               size="sm"

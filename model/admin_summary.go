@@ -148,17 +148,16 @@ type adminTopUpGroupRow struct {
 
 // getAdminTopUpSummary groups successful top-ups by payment method. A top-up
 // completes at complete_time, or at create_time when no completion time was
-// stored. Each order is joined to at most one SePay and one Binance row (both
-// tables have a unique top_up_id), so the joins never multiply rows.
+// stored. Each provider table has a unique top_up_id.
 //
 // Method and currency come from the provider rows when they exist: SePay is
-// "sepay" in VND, Binance is "binance" in USDT. Other providers (epay, stripe,
+// "sepay" in VND, Binance is "binance" in USDT, and iDataRiver uses the
+// verified checkout currency. Other providers (epay, stripe,
 // ...) use payment_provider with an empty currency, because their display
 // currency is a runtime setting that is not stored on the order.
 //
 // credited_quota uses the quota_snapshot that the settlement transaction
-// credited. Only SePay and Binance persist that snapshot; other providers
-// contribute 0 here, so credited_quota understates them.
+// credited. Providers without a stored snapshot contribute 0.
 func getAdminTopUpSummary(startTimestamp int64, endTimestamp int64) (AdminTopUpSummary, error) {
 	summary := AdminTopUpSummary{ByMethod: make([]AdminTopUpMethodSummary, 0)}
 
@@ -166,6 +165,7 @@ func getAdminTopUpSummary(startTimestamp int64, endTimestamp int64) (AdminTopUpS
 	err := DB.Model(&TopUp{}).
 		Joins("LEFT JOIN binance_top_ups ON binance_top_ups.top_up_id = top_ups.id").
 		Joins("LEFT JOIN sepay_payments ON sepay_payments.top_up_id = top_ups.id").
+		Joins("LEFT JOIN idatariver_payments ON idatariver_payments.top_up_id = top_ups.id").
 		Where("top_ups.status = ?", common.TopUpStatusSuccess).
 		Where("COALESCE(NULLIF(top_ups.complete_time, 0), top_ups.create_time) >= ? AND COALESCE(NULLIF(top_ups.complete_time, 0), top_ups.create_time) <= ?",
 			startTimestamp, endTimestamp).
@@ -174,13 +174,16 @@ func getAdminTopUpSummary(startTimestamp int64, endTimestamp int64) (AdminTopUpS
 			"ELSE COALESCE(NULLIF(top_ups.payment_provider, ''), top_ups.payment_method, '') END AS method_key, " +
 			"CASE WHEN binance_top_ups.id IS NOT NULL THEN binance_top_ups.coin " +
 			"WHEN sepay_payments.id IS NOT NULL THEN sepay_payments.currency " +
+			"WHEN idatariver_payments.id IS NOT NULL THEN idatariver_payments.pay_currency " +
 			"ELSE '' END AS currency_key, " +
 			"COUNT(*) AS row_count, " +
 			"COALESCE(SUM(CASE WHEN binance_top_ups.id IS NOT NULL THEN binance_top_ups.amount_units / 1000000.0 " +
 			"WHEN sepay_payments.id IS NOT NULL THEN sepay_payments.amount_vnd * 1.0 " +
+			"WHEN idatariver_payments.id IS NOT NULL THEN CAST(idatariver_payments.pay_amount AS DECIMAL(24,8)) " +
 			"ELSE top_ups.money END), 0) AS amount, " +
 			"COALESCE(SUM(CASE WHEN binance_top_ups.id IS NOT NULL THEN binance_top_ups.quota_snapshot " +
 			"WHEN sepay_payments.id IS NOT NULL THEN sepay_payments.quota_snapshot " +
+			"WHEN idatariver_payments.id IS NOT NULL THEN idatariver_payments.quota " +
 			"ELSE 0 END), 0) AS credited_quota, " +
 			"COALESCE(SUM(CASE WHEN binance_top_ups.id IS NOT NULL THEN binance_top_ups.amount_vnd " +
 			"WHEN sepay_payments.id IS NOT NULL THEN sepay_payments.amount_vnd " +

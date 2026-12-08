@@ -62,6 +62,8 @@ export const PAYMENT_METHOD_NAMES: Record<string, string> = {
   sepay_bank_transfer: 'Bank QR',
   binance_usdt_BEP20: 'USDT · BEP20',
   binance_usdt_TRC20: 'USDT · TRC20',
+  idatariver_alipay: 'Alipay',
+  idatariver_wxpay: 'WeChat Pay',
 }
 
 /**

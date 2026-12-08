@@ -208,6 +208,30 @@ func TestGetAdminSummaryAggregatesRangeAndMethods(t *testing.T) {
 	}
 }
 
+func TestIDataRiverAdminSummarySeparatesPayCurrencyAndRefund(t *testing.T) {
+	db := setupAdminTopUpListDB(t)
+	const quota = 2_500_000
+	topUp := TopUp{TradeNo: "IDR_fixture", PaymentProvider: PaymentProviderIDataRiver,
+		Status: common.TopUpStatusSuccess, CreateTime: 1100, CompleteTime: 1200}
+	if err := db.Create(&topUp).Error; err != nil {
+		t.Fatal(err)
+	}
+	p := IDataRiverPayment{TopUpID: topUp.Id, TradeNo: topUp.TradeNo, RequestID: "receipt",
+		Status: IDataRiverRefund, PayAmount: "38.25", PayCurrency: "CNY", Quota: quota}
+	if err := db.Create(&p).Error; err != nil {
+		t.Fatal(err)
+	}
+	summary, err := getAdminTopUpSummary(1000, 2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []AdminTopUpMethodSummary{{Method: PaymentProviderIDataRiver, Currency: "CNY", Amount: 38.25, Count: 1}}
+	if summary.PaidVND != 0 || summary.CreditedQuota != quota || summary.PendingCount != 1 ||
+		!reflect.DeepEqual(summary.ByMethod, want) {
+		t.Fatalf("incorrect native payment / refund review: %+v", summary)
+	}
+}
+
 func TestGetAdminSummaryEmptyRangeReturnsEmptyByMethod(t *testing.T) {
 	db := setupAdminSummaryTestDB(t)
 	seedAdminSummaryTopUps(t, db)

@@ -228,6 +228,11 @@ export function BillingHistory({
                         {record.sepay?.verification_status === "review" && (
                           <span className="rounded-md bg-orange-500/10 px-1.5 py-0.5 text-xs font-medium text-orange-600">{t("Needs administrator review")}</span>
                         )}
+                        {(record.idatariver?.status === "review" || record.idatariver?.status === "refund") && (
+                          <span className="rounded-md bg-orange-500/10 px-1.5 py-0.5 text-xs font-medium text-orange-600">
+                            {t(record.idatariver.status === "refund" ? "Refund pending manual review" : "Needs administrator review")}
+                          </span>
+                        )}
                       </div>
 
                       {/* Details Grid */}
@@ -247,7 +252,7 @@ export function BillingHistory({
                           <div className="text-sm font-semibold">
                             {record.payment_provider === "sepay"
                               ? `${numberFormat.format(record.sepay?.credits ?? record.amount)} credit`
-                              : usdt
+                              : usdt || record.idatariver
                                 ? `${numberFormat.format(record.amount)} credit`
                                 : formatCreditPrice(record.amount, {
                                   digitsLarge: 2,
@@ -263,6 +268,10 @@ export function BillingHistory({
                           <div className="text-sm font-semibold">
                             {record.payment_provider === "sepay"
                               ? `${numberFormat.format(record.sepay?.amount_vnd ?? record.money)} VND`
+                              : record.idatariver
+                                ? record.idatariver.pay_amount && record.idatariver.pay_currency
+                                  ? `${record.idatariver.pay_amount} ${record.idatariver.pay_currency}`
+                                  : "—"
                               : usdt && record.binance
                                 ? `${numberFormat.format(Number(record.binance.payable_amount_usdt || record.binance.amount_usdt))} USDT`
                                 : formatFiatPayment(record.money)}
@@ -271,6 +280,12 @@ export function BillingHistory({
                       </div>
 
                       {/* Admin Actions */}
+                      {!isAdmin && record.idatariver?.status === "pending" && (
+                        <a className="mt-3 inline-block text-sm text-primary underline"
+                          href={`/wallet/?idatariver_order=${encodeURIComponent(record.trade_no)}`}>
+                          {t("View payment order")}
+                        </a>
+                      )}
                       {isAdmin && record.sepay && (
                         <div className="mt-3 break-all text-xs text-muted-foreground">
                           {record.sepay.order_id && (

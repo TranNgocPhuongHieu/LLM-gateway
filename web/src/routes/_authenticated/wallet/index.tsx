@@ -25,6 +25,7 @@ const walletSearchSchema = z.object({
   show_history: z.boolean().optional(),
   sepay: z.string().optional(),
   trade_no: z.string().optional(),
+  idatariver_order: z.string().regex(/^IDR_[0-9a-f]{32}$/).catch('').optional(),
 })
 
 export const Route = createFileRoute('/_authenticated/wallet/')({
@@ -33,6 +34,6 @@ export const Route = createFileRoute('/_authenticated/wallet/')({
 })
 
 function RouteComponent() {
-  const { show_history } = Route.useSearch()
-  return <Wallet initialShowHistory={show_history} />
+  const { show_history, idatariver_order } = Route.useSearch()
+  return <Wallet initialShowHistory={show_history} iDataRiverTradeNo={idatariver_order} />
 }

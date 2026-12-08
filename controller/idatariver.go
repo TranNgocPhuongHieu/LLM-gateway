@@ -7,9 +7,13 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
+	"github.com/TranNgocPhuongHieu/LLM-gateway/logger"
 	"github.com/TranNgocPhuongHieu/LLM-gateway/model"
 	"github.com/TranNgocPhuongHieu/LLM-gateway/service"
 	"github.com/gin-gonic/gin"
@@ -83,21 +87,110 @@ func IDataRiverWebhook(c *gin.Context) {
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
-	var req struct {
-		ID string `json:"id"`
+	var body json.RawMessage
+	if err := decodeIDataRiverBody(c, 128<<10, &body, false); err != nil {
+		c.Status(http.StatusBadRequest)
+		return
 	}
-	if err := decodeIDataRiverBody(c, 128<<10, &req, false); err != nil || !service.ValidIDataRiverID(req.ID) {
+	id, ok := idataRiverCallbackOrderID(body)
+	if !ok {
+		// Key names only, never values: enough to adapt to the real envelope.
+		logger.LogWarn(c.Request.Context(), "iDataRiver callback without a usable order id: %s", describeIDataRiverCallback(body))
 		c.Status(http.StatusBadRequest)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 	defer cancel()
-	if err := provider.QueueCallback(ctx, req.ID); err != nil {
+	if err := provider.QueueCallback(ctx, id); err != nil {
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
 	// Do not reveal whether the supplied provider order ID belongs to us.
 	c.Status(http.StatusOK)
+}
+
+// iDataRiver documents the callback only as "the order data" (fields as in
+// order/info). A live callback carried no top-level "id", so the ID is also
+// looked up in the usual envelopes. The callback is unsigned: the ID is only a
+// hint to re-check a known order through the API and its receipt.
+var (
+	idataRiverCallbackIDKeys      = []string{"id", "_id", "orderId"}
+	idataRiverCallbackWrapperKeys = []string{"result", "data", "order"}
+)
+
+func idataRiverCallbackOrderID(body json.RawMessage) (string, bool) {
+	// Tolerate a body that is the order JSON encoded once more as a string.
+	var inner string
+	if json.Unmarshal(body, &inner) == nil {
+		body = json.RawMessage(inner)
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil {
+		return "", false
+	}
+	objects := []map[string]json.RawMessage{top}
+	for _, key := range idataRiverCallbackWrapperKeys {
+		var nested map[string]json.RawMessage
+		if raw, ok := top[key]; ok && json.Unmarshal(raw, &nested) == nil {
+			objects = append(objects, nested)
+		}
+	}
+	found := ""
+	for _, obj := range objects {
+		for _, key := range idataRiverCallbackIDKeys {
+			var id string
+			if raw, ok := obj[key]; !ok || json.Unmarshal(raw, &id) != nil || !service.ValidIDataRiverID(id) {
+				continue
+			}
+			if found != "" && found != id {
+				return "", false
+			}
+			found = id
+		}
+	}
+	return found, found != ""
+}
+
+// describeIDataRiverCallback summarises a callback's shape without values.
+func describeIDataRiverCallback(body json.RawMessage) string {
+	var inner string
+	prefix := ""
+	if json.Unmarshal(body, &inner) == nil {
+		body, prefix = json.RawMessage(inner), "string-encoded "
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil {
+		return prefix + "non-object body"
+	}
+	keys := make([]string, 0, len(top))
+	for key, raw := range top {
+		name := safeIDataRiverKey(key)
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(raw, &nested) == nil {
+			name += "{" + strconv.Itoa(len(nested)) + "}"
+		}
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	if len(keys) > 40 {
+		keys = append(keys[:40], "...")
+	}
+	return prefix + "object keys=[" + strings.Join(keys, ",") + "]"
+}
+
+func safeIDataRiverKey(key string) string {
+	out := make([]rune, 0, 32)
+	for _, r := range key {
+		if len(out) == 32 {
+			break
+		}
+		if r == '_' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			out = append(out, r)
+		} else {
+			out = append(out, '?')
+		}
+	}
+	return string(out)
 }
 
 func decodeIDataRiverBody(c *gin.Context, limit int64, dst any, strict bool) error {

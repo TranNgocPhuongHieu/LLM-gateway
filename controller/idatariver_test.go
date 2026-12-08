@@ -32,7 +32,10 @@ func TestIDataRiverWebhookOnlyQueuesKnownOrder(t *testing.T) {
 	}{
 		{`{"id":"not-a-local-order","status":"DONE"}`, http.StatusOK},
 		{`{"id":"bad/id"}`, http.StatusBadRequest},
-		{`{"event":"ORDER_COMPLETED","order":{"id":"provider-order"}}`, http.StatusBadRequest},
+		{`{"event":"ORDER_COMPLETED"}`, http.StatusBadRequest},
+		{`{"id":"provider-order","result":{"id":"other-order"}}`, http.StatusBadRequest},
+		{`[{"id":"provider-order"}]`, http.StatusBadRequest},
+		{`{"result":{"id":"bad/id"}}`, http.StatusBadRequest},
 		{`{"id":"provider-order"} {}`, http.StatusBadRequest},
 		{`{"id":"provider-order","status":"REFUND","amount":500,"user_id":123}`, http.StatusOK},
 		{`{"id":"provider-order","status":"DONE"}`, http.StatusOK},
@@ -47,6 +50,29 @@ func TestIDataRiverWebhookOnlyQueuesKnownOrder(t *testing.T) {
 	if err := model.DB.First(&got, p.ID).Error; err != nil || got.NextCheckAt == 0 ||
 		got.Status != model.IDataRiverPaid || got.PayAmount != "38.25" || got.UserID != 7 {
 		t.Fatalf("untrusted callback changed more than the check schedule: %+v, %v", got, err)
+	}
+	// A live callback had no top-level "id"; the documented "order data" may
+	// arrive enveloped. Each shape must queue the known order and nothing else.
+	for _, body := range []string{
+		`{"code":0,"result":{"id":"provider-order","status":"DONE","projectType":"MANUAL","quantity":1}}`,
+		`{"event":"ORDER_COMPLETED","order":{"id":"provider-order","status":"DONE"}}`,
+		`{"event":"ORDER_COMPLETED","data":{"_id":"provider-order"}}`,
+		`{"orderId":"provider-order","status":"DONE"}`,
+		`"{\"code\":0,\"result\":{\"id\":\"provider-order\"}}"`,
+	} {
+		if err := model.DB.Model(&model.IDataRiverPayment{}).Where("id = ?", p.ID).Update("next_check_at", 0).Error; err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhook", strings.NewReader(body)))
+		if err := model.DB.First(&got, p.ID).Error; err != nil || rec.Code != http.StatusOK || got.NextCheckAt == 0 ||
+			got.Status != model.IDataRiverPaid {
+			t.Errorf("enveloped callback %s: HTTP %d, row %+v, %v", body, rec.Code, got, err)
+		}
+	}
+	if s := describeIDataRiverCallback([]byte(`{"code":0,"result":{"id":"secret-value"},"we\"ird":1}`)); s != "object keys=[code,result{1},we?ird]" ||
+		strings.Contains(s, "secret-value") {
+		t.Errorf("callback shape log leaks or mangles: %q", s)
 	}
 	for path, want := range map[string]int{"/other/": http.StatusNotFound, "/owner/": http.StatusOK} {
 		rec := httptest.NewRecorder()

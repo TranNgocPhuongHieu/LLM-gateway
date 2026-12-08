@@ -19,8 +19,10 @@ import (
 func idataRiverOrderView(p model.IDataRiverPayment) gin.H {
 	view := gin.H{
 		"trade_no": p.TradeNo, "status": p.Status, "method": p.Method,
-		"credits": model.IDataRiverCredits, "price_usd": p.PriceUSD,
-		"platform_fee_usd": p.PlatformFeeUSD, "pay_amount": p.PayAmount, "pay_currency": p.PayCurrency,
+		"amount_usd": p.Units, "credits": p.Credits, "unit_price_usd": p.UnitPriceUSD, "price_usd": p.PriceUSD,
+		"platform_fee_usd": p.PlatformFeeUSD, "payment_fee_percent": p.PaymentFeePercent,
+		"payment_fee_usd": p.PaymentFeeUSD, "total_usd": p.TotalUSD, "exchange_rate": p.ExchangeRate,
+		"pay_amount": p.PayAmount, "pay_currency": p.PayCurrency,
 	}
 	if p.Status == model.IDataRiverPending {
 		view["pay_url"] = p.PayURL
@@ -36,6 +38,7 @@ func CreateIDataRiverOrder(c *gin.Context) {
 	var req struct {
 		Method    string `json:"method"`
 		RequestID string `json:"request_id"`
+		AmountUSD int    `json:"amount_usd"`
 	}
 	if err := decodeIDataRiverBody(c, 4096, &req, true); err != nil {
 		common.ApiError(c, service.ErrIDataRiverRequest)
@@ -43,7 +46,7 @@ func CreateIDataRiverOrder(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 18*time.Second)
 	defer cancel()
-	p, err := service.IDataRiverFromEnv().CreateCheckout(ctx, c.GetInt("id"), req.Method, req.RequestID)
+	p, err := service.IDataRiverFromEnv().CreateCheckout(ctx, c.GetInt("id"), req.Method, req.RequestID, req.AmountUSD)
 	switch {
 	case err == nil:
 		common.ApiSuccess(c, idataRiverOrderView(p))

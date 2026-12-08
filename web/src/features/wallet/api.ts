@@ -46,8 +46,16 @@ export async function getTopupInfo(): Promise<TopupInfoResponse> {
   return res.data
 }
 
-export async function createIDataRiverOrder(method: IDataRiverMethod, requestId: string): Promise<ApiResponse<IDataRiverOrder>> {
-  const res = await api.post('/api/user/idatariver/orders', { method, request_id: requestId })
+export async function createIDataRiverOrder(
+  method: IDataRiverMethod,
+  requestId: string,
+  amountUsd: number,
+): Promise<ApiResponse<IDataRiverOrder>> {
+  const res = await api.post('/api/user/idatariver/orders', {
+    method,
+    request_id: requestId,
+    amount_usd: amountUsd,
+  })
   return res.data
 }
 

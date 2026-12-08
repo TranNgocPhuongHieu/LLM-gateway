@@ -111,7 +111,7 @@ export function Wallet(props: WalletProps) {
                       className={`rounded-lg px-5 py-2 text-sm font-semibold ${topupTab === "idatariver" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
                       onClick={() => setTopupTab("idatariver")}
                     >
-                      Alipay / WeChat Pay
+                      Alipay
                     </button>
                   )}
                 </div>
@@ -135,6 +135,7 @@ export function Wallet(props: WalletProps) {
               ) : showIDataRiver ? (
                 <IDataRiverTopup
                   enabled={!!topupInfo?.enable_idatariver_topup}
+                  limits={topupInfo?.idatariver}
                   resumeTradeNo={props.iDataRiverTradeNo}
                   onPaid={() => {
                     void fetchUser();

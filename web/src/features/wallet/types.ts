@@ -40,6 +40,7 @@ export interface TopupInfo {
   enable_sepay_topup?: boolean
   enable_binance_topup?: boolean
   enable_idatariver_topup?: boolean
+  idatariver?: IDataRiverLimits
   binance_min_usdt?: string
   binance_max_usdt?: string
   binance_addresses?: Record<string, string>
@@ -75,16 +76,29 @@ export interface UserWalletData {
  */
 export type TopupStatus = 'success' | 'pending' | 'expired'
 
-export type IDataRiverMethod = 'alipay' | 'wxpay'
+export type IDataRiverMethod = 'alipay'
 export type IDataRiverStatus = 'creating' | 'pending' | 'paid' | 'expired' | 'review' | 'refund'
+
+export interface IDataRiverLimits {
+  min_usd: number
+  max_usd: number
+  unit_price_usd: string
+  credits_per_usd: number
+}
 
 export interface IDataRiverOrder {
   trade_no: string
   status: IDataRiverStatus
   method: IDataRiverMethod
+  amount_usd: number
   credits: number
+  unit_price_usd: string
   price_usd: string
   platform_fee_usd: string
+  payment_fee_percent: string
+  payment_fee_usd: string
+  total_usd: string
+  exchange_rate: string
   pay_amount: string
   pay_currency: string
   pay_url?: string

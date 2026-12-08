@@ -14,6 +14,7 @@ import (
 	"github.com/TranNgocPhuongHieu/LLM-gateway/model"
 	"github.com/TranNgocPhuongHieu/LLM-gateway/setting/operation_setting"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -58,16 +59,16 @@ func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
 			SKUID     string `json:"skuId"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ProjectID != "project" || body.SKUID != "sku" ||
-			body.OrderInfo.Quantity != 1 || !strings.HasPrefix(body.OrderInfo.ContactInfo, "IDR_") {
-			m.t.Error("incorrect fixed-SKU request")
+			body.OrderInfo.Quantity != 5 || !strings.HasPrefix(body.OrderInfo.ContactInfo, "IDR_") {
+			m.t.Error("incorrect SKU quantity request")
 		}
 		out = `{"orderId":"provider-order"}`
 	case "GET /mapi/order/info":
 		if r.URL.Query().Get("id") != "provider-order" {
 			m.t.Error("verification queried a different order")
 		}
-		out = `{"id":"provider-order","merchant":"merchant","projectType":"DIGITAL","project":{"id":"project"},"sku":{"id":"sku"},"quantity":1,"price":` + m.price +
-			`,"status":"` + m.status + `","paymentFeeCovered":false,"mPayments":[{"enabled":true,"isPlatform":true,"method":"` + m.method + `"}]}`
+		out = `{"id":"provider-order","merchant":"merchant","projectType":"DIGITAL","project":{"id":"project"},"sku":{"id":"sku"},"quantity":5,"price":` + m.price +
+			`,"status":"` + m.status + `","paymentFeeCovered":false,"mPayments":[{"enabled":true,"isPlatform":true,"method":"` + m.method + `","ratioRange":"6.0%"}]}`
 	case "POST /mapi/order/pay":
 		m.pays++
 		var body map[string]string
@@ -89,7 +90,7 @@ func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":0,"result":` + out + `}`))}, nil
 }
 
-const fixtureReceipt = `{"id":"provider-order","status":"DONE","quantity":"1","price":"5.16","payMethod":"alipay","payTo":"platform","paymentFeeCovered":false,"platformFee":"0.16","paymentFee":"0.31","profit":"5","payCurrency":"CNY","amount":"38.25"}`
+const fixtureReceipt = `{"id":"provider-order","status":"DONE","quantity":"5","price":"5.15","payMethod":"alipay","payTo":"platform","paymentFeeCovered":false,"platformFee":"0.15","paymentFee":"0.31","profit":"5.00","payCurrency":"CNY","amount":"39.20"}`
 
 func setupIDataRiverMock(t *testing.T) (IDataRiver, *idataRiverMock, int) {
 	t.Helper()
@@ -115,22 +116,22 @@ func setupIDataRiverMock(t *testing.T) (IDataRiver, *idataRiverMock, int) {
 		common.SetDatabaseTypes(oldMain, oldLogType)
 		_ = conn.Close()
 	})
-	if err := db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.IDataRiverPayment{}, &model.Log{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.IDataRiverPayment{}, &model.Log{}, &model.Option{}); err != nil {
 		t.Fatal(err)
 	}
 	u := model.User{Username: "idatariver-fixture", Quota: 17}
 	if err := db.Create(&u).Error; err != nil {
 		t.Fatal(err)
 	}
-	mock := &idataRiverMock{t: t, status: "NEW", method: "alipay", price: "5.16", payAmount: "38.25", receipt: fixtureReceipt}
+	mock := &idataRiverMock{t: t, status: "NEW", method: "alipay", price: "5.15", payAmount: "39.20", receipt: fixtureReceipt}
 	p := IDataRiver{merchant: "merchant", project: "project", sku: "sku", publicURL: "https://wallet.example",
-		secret: "fixture-only", platformFeeUSD: "0.16", enabled: true, client: &http.Client{Timeout: time.Second, Transport: idataRiverTransport(mock.handle)}}
+		secret: "fixture-only", unitPriceUSD: "1.03", minUSD: 1, maxUSD: 230, enabled: true, client: &http.Client{Timeout: time.Second, Transport: idataRiverTransport(mock.handle)}}
 	return p, mock, u.Id
 }
 
 func createIDataRiverFixture(t *testing.T, p IDataRiver, userID int, method string) model.IDataRiverPayment {
 	t.Helper()
-	row, err := p.CreateCheckout(t.Context(), userID, method, "fixture-request-001")
+	row, err := p.CreateCheckout(t.Context(), userID, method, "fixture-request-001", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,15 +158,19 @@ func assertIDataRiverState(t *testing.T, row model.IDataRiverPayment, status str
 }
 
 func TestIDataRiverMockCheckoutVerifyAndRefund(t *testing.T) {
-	for _, method := range []string{"alipay", "wxpay"} {
+	for _, method := range []string{"alipay"} {
 		t.Run(method, func(t *testing.T) {
 			p, mock, uid := setupIDataRiverMock(t)
-			mock.method = method
-			mock.receipt = strings.Replace(fixtureReceipt, `"alipay"`, `"`+method+`"`, 1)
 			row := createIDataRiverFixture(t, p, uid, method)
-			if row.Status != model.IDataRiverPending || row.PayAmount != "38.25" || row.PayCurrency != "CNY" ||
-				row.PayURL != "https://checkout.example/order" {
-				t.Fatal("incorrect checkout quote")
+			if row.Status != model.IDataRiverPending || row.PayAmount != "39.20" || row.PayCurrency != "CNY" ||
+				row.PayURL != "https://checkout.example/order" || row.Units != 5 || row.Credits != 130 ||
+				row.PriceUSD != "5.15" || row.PlatformFeeUSD != "0.15" || row.PaymentFeePercent != "6" ||
+				row.PaymentFeeUSD != "0.31" || row.TotalUSD != "5.46" || row.ExchangeRate != "7.1795" {
+				t.Fatalf("incorrect checkout quote: %+v", row)
+			}
+			var topUp model.TopUp
+			if err := model.DB.First(&topUp, row.TopUpID).Error; err != nil || topUp.Amount != 130 || topUp.CreateTime <= 0 {
+				t.Fatalf("ledger row must record credits and creation time: %+v (%v)", topUp, err)
 			}
 			if replay := createIDataRiverFixture(t, p, uid, method); replay.TradeNo != row.TradeNo || mock.adds != 1 || mock.pays != 1 {
 				t.Fatal("duplicate request repeated a remote POST")
@@ -193,7 +198,11 @@ func TestIDataRiverMockCheckoutVerifyAndRefund(t *testing.T) {
 				})
 			}
 			wg.Wait()
-			quota := 17 + model.IDataRiverCredits*int(common.QuotaPerUnit)
+			_, credited, _, err := IDataRiverCredit(5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quota := 17 + credited
 			assertIDataRiverState(t, row, model.IDataRiverPaid, quota)
 
 			if err := p.QueueCallback(t.Context(), "provider-order"); err != nil {
@@ -226,13 +235,15 @@ func TestIDataRiverMockFailClosed(t *testing.T) {
 		status string
 	}{
 		{"paid alias not authoritative", func(m *idataRiverMock) { m.status = "PAID" }, model.IDataRiverReview},
-		{"base price changed", func(m *idataRiverMock) { m.price = "5.15" }, model.IDataRiverReview},
+		{"base price changed", func(m *idataRiverMock) { m.price = "5.14" }, model.IDataRiverReview},
 		{"wrong actual method", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "alipay", "wxpay", 1) }, model.IDataRiverReview},
-		{"different platform fee", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "0.16", "0.15", 1) }, model.IDataRiverReview},
-		{"missing captured amount and currency", func(m *idataRiverMock) {
-			m.receipt = strings.Replace(fixtureReceipt, `,"payCurrency":"CNY","amount":"38.25"`, "", 1)
+		{"wrong quantity on receipt", func(m *idataRiverMock) {
+			m.receipt = strings.Replace(fixtureReceipt, `"quantity":"5"`, `"quantity":"4"`, 1)
 		}, model.IDataRiverReview},
-		{"wrong captured amount", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "38.25", "38.24", 1) }, model.IDataRiverReview},
+		{"net no longer covers credit", func(m *idataRiverMock) {
+			m.receipt = strings.Replace(fixtureReceipt, `"profit":"5.00"`, `"profit":"4.80"`, 1)
+		}, model.IDataRiverReview},
+		{"wrong captured amount", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "39.20", "39.19", 1) }, model.IDataRiverReview},
 		{"wrong captured currency", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "CNY", "USD", 1) }, model.IDataRiverReview},
 		{"expired", func(m *idataRiverMock) { m.status = "EXPIRED" }, model.IDataRiverExpired},
 		{"refund before credit", func(m *idataRiverMock) { m.status = "REFUND" }, model.IDataRiverRefund},
@@ -257,8 +268,13 @@ func TestIDataRiverMockDisabledAndAmbiguousCreate(t *testing.T) {
 	if IDataRiverFromEnv().CheckoutEnabled() {
 		t.Fatal("checkout must be disabled by default")
 	}
-	if _, err := p.CreateCheckout(t.Context(), uid, "crypto", "fixture-request-001"); !errors.Is(err, ErrIDataRiverRequest) || mock.adds != 0 {
-		t.Fatalf("invalid method was not rejected locally: %v", err)
+	for _, tc := range []struct {
+		method string
+		usd    int
+	}{{"crypto", 5}, {"wxpay", 5}, {"alipay", 0}, {"alipay", 231}} {
+		if _, err := p.CreateCheckout(t.Context(), uid, tc.method, "fixture-request-001", tc.usd); !errors.Is(err, ErrIDataRiverRequest) || mock.adds != 0 {
+			t.Fatalf("invalid request %+v was not rejected locally: %v", tc, err)
+		}
 	}
 	mock.createFailed = true
 	row := createIDataRiverFixture(t, p, uid, "alipay")
@@ -284,4 +300,73 @@ func TestIDataRiverMockWalletCapEnforcedAtSettlement(t *testing.T) {
 	if topUp == nil || topUp.Status != common.TopUpStatusPending {
 		t.Fatal("failed credit must not mark the ledger as successful")
 	}
+}
+
+func TestIDataRiverMockCheckoutWithoutCapturedFields(t *testing.T) {
+	p, mock, uid := setupIDataRiverMock(t)
+	mock.receipt = strings.Replace(fixtureReceipt, `,"payCurrency":"CNY","amount":"39.20"`, "", 1)
+	row := createIDataRiverFixture(t, p, uid, "alipay")
+	mock.status = "DONE"
+	makeIDataRiverDue(t, row)
+	if err := p.ReconcileDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, credited, _, err := IDataRiverCredit(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertIDataRiverState(t, row, model.IDataRiverPaid, 17+credited)
+}
+
+func TestIDataRiverMockRejectsImplausibleRate(t *testing.T) {
+	p, mock, uid := setupIDataRiverMock(t)
+	mock.payAmount = "200.00"
+	row := createIDataRiverFixture(t, p, uid, "alipay")
+	if row.Status != model.IDataRiverReview || row.PayURL != "" {
+		t.Fatalf("an implausible CNY quote must not be offered: %+v", row)
+	}
+}
+
+func TestIDataRiverPaymentFee(t *testing.T) {
+	price := decimalFromString(t, "10.30")
+	for _, tc := range []struct{ ratio, fixed, pct, fee string }{
+		{"6.0%", "", "6", "0.62"},
+		{"8.0%", "0.5$", "8", "1.33"},
+		{"3%-6%", "", "", ""},
+		{"", "", "", ""},
+	} {
+		if pct, fee := paymentFee(tc.ratio, tc.fixed, price); pct != tc.pct || fee != tc.fee {
+			t.Errorf("paymentFee(%q,%q) = %q,%q; want %q,%q", tc.ratio, tc.fixed, pct, fee, tc.pct, tc.fee)
+		}
+	}
+}
+
+func TestIDataRiverCheckoutConfigValidation(t *testing.T) {
+	p, _, _ := setupIDataRiverMock(t)
+	for _, bad := range []func(*IDataRiver){
+		func(p *IDataRiver) { p.unitPriceUSD = "" },
+		func(p *IDataRiver) { p.unitPriceUSD = "1.5" },
+		func(p *IDataRiver) { p.unitPriceUSD = "1.25" },
+		func(p *IDataRiver) { p.minUSD = 0 },
+		func(p *IDataRiver) { p.minUSD, p.maxUSD = 10, 5 },
+		func(p *IDataRiver) { p.maxUSD = 5000 },
+	} {
+		c := p
+		bad(&c)
+		if c.CheckoutEnabled() {
+			t.Errorf("invalid config enabled checkout: %+v", c.unitPriceUSD)
+		}
+	}
+	if !p.CheckoutEnabled() {
+		t.Fatal("fixture config must be valid")
+	}
+}
+
+func decimalFromString(t *testing.T, v string) decimal.Decimal {
+	t.Helper()
+	d, err := decimal.NewFromString(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }

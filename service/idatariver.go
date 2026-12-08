@@ -30,7 +30,9 @@ var (
 	idataRiverID          = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 	idataRiverRequest     = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 	idataRiverMoney       = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,8})?$`)
-	idataRiverFee         = regexp.MustCompile(`^0\.(0[0-9]|1[0-6])$`)
+	idataRiverUnitPrice   = regexp.MustCompile(`^1\.[0-9]{2}$`)
+	idataRiverPercent     = regexp.MustCompile(`^([0-9]{1,2}(\.[0-9]{1,4})?)%$`)
+	idataRiverFixedFee    = regexp.MustCompile(`^\$?([0-9]{1,3}(\.[0-9]{1,4})?)\$?$`)
 	idataRiverCurrency    = regexp.MustCompile(`^[A-Z]{3}$`)
 	idataRiverHTTP        = &http.Client{
 		Timeout: 4 * time.Second,
@@ -40,11 +42,35 @@ var (
 	}
 )
 
+// IDataRiverMethod is the only checkout method offered. WeChat Pay is not
+// enabled on the merchant account.
+const IDataRiverMethod = "alipay"
+
+// Merchant limits default to fit iDataRiver's $0.2-$253 Alipay range after the
+// unit markup and the payment fee are added on top of the credit value.
+const (
+	idataRiverDefaultMinUSD = 1
+	idataRiverDefaultMaxUSD = 230
+	idataRiverHardMaxUSD    = 1000
+)
+
+// IDataRiver sells one repeat-sale SKU worth 1 USD of wallet credit. Its price
+// (unitPriceUSD, e.g. 1.03) carries the platform fee, and a top-up of N USD is
+// an order of quantity N, so the amount is chosen freely in whole dollars.
 type IDataRiver struct {
 	merchant, project, sku, publicURL, secret string
-	platformFeeUSD                            string
+	unitPriceUSD                              string
+	minUSD, maxUSD                            int
 	enabled                                   bool
 	client                                    *http.Client
+}
+
+func envInt(name string, fallback int) int {
+	v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name)))
+	if err != nil {
+		return fallback
+	}
+	return v
 }
 
 func IDataRiverFromEnv() IDataRiver {
@@ -52,9 +78,67 @@ func IDataRiverFromEnv() IDataRiver {
 		merchant: os.Getenv("IDATARIVER_MERCHANT_ID"), project: os.Getenv("IDATARIVER_PROJECT_ID"),
 		sku: os.Getenv("IDATARIVER_SKU_ID"), publicURL: strings.TrimRight(os.Getenv("IDATARIVER_PUBLIC_URL"), "/"),
 		secret: os.Getenv("IDATARIVER_DEVELOPER_SECRET"), enabled: os.Getenv("IDATARIVER_CHECKOUT_ENABLED") == "true",
-		platformFeeUSD: os.Getenv("IDATARIVER_PLATFORM_FEE_USD"),
-		client:         idataRiverHTTP,
+		unitPriceUSD: strings.TrimSpace(os.Getenv("IDATARIVER_UNIT_PRICE_USD")),
+		minUSD:       envInt("IDATARIVER_MIN_USD", idataRiverDefaultMinUSD),
+		maxUSD:       envInt("IDATARIVER_MAX_USD", idataRiverDefaultMaxUSD),
+		client:       idataRiverHTTP,
 	}
+}
+
+func (p IDataRiver) validUnitPrice() bool {
+	if !idataRiverUnitPrice.MatchString(p.unitPriceUSD) {
+		return false
+	}
+	// The markup only covers the platform fee; never more than 20%.
+	return !decimal.RequireFromString(p.unitPriceUSD).GreaterThan(decimal.RequireFromString("1.20"))
+}
+
+func (p IDataRiver) validLimits() bool {
+	return p.minUSD >= 1 && p.minUSD <= p.maxUSD && p.maxUSD <= idataRiverHardMaxUSD
+}
+
+// IDataRiverLimits is the public checkout configuration shown in the wallet.
+type IDataRiverLimits struct {
+	MinUSD        int    `json:"min_usd"`
+	MaxUSD        int    `json:"max_usd"`
+	UnitPriceUSD  string `json:"unit_price_usd"`
+	CreditsPerUSD int64  `json:"credits_per_usd"`
+}
+
+func (p IDataRiver) Limits() (IDataRiverLimits, bool) {
+	if !p.CheckoutEnabled() {
+		return IDataRiverLimits{}, false
+	}
+	credits, _, _, err := IDataRiverCredit(1)
+	if err != nil {
+		return IDataRiverLimits{}, false
+	}
+	return IDataRiverLimits{MinUSD: p.minUSD, MaxUSD: p.maxUSD, UnitPriceUSD: p.unitPriceUSD, CreditsPerUSD: credits}, true
+}
+
+// IDataRiverCredit converts a USD credit value with the admin-configured
+// USD/VND rate shared with USDT top-ups, then to quota through the site's
+// display rate, exactly like the Binance and SePay paths (1 credit = 1,000 VND).
+func IDataRiverCredit(usd int) (credits int64, quota int, rate string, err error) {
+	cfg, err := model.GetBinanceConfig()
+	if err != nil {
+		return 0, 0, "", err
+	}
+	r, err := decimal.NewFromString(cfg.USDTToVND)
+	if err != nil || !r.IsPositive() {
+		return 0, 0, "", errors.New("invalid USD/VND rate")
+	}
+	vndPerUSD := decimal.NewFromFloat(operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate))
+	if !vndPerUSD.IsPositive() {
+		return 0, 0, "", errors.New("invalid site exchange rate")
+	}
+	vnd := decimal.NewFromInt(int64(usd)).Mul(r).RoundDown(0)
+	credits = vnd.Div(decimal.NewFromInt(1000)).IntPart()
+	quota, err = common.WalletQuotaFromDecimalStrict(vnd.Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Div(vndPerUSD))
+	if err == nil && (credits <= 0 || quota <= 0) {
+		err = errors.New("amount is not creditable")
+	}
+	return credits, quota, r.String(), err
 }
 
 func ValidIDataRiverID(id string) bool { return idataRiverID.MatchString(id) }
@@ -67,7 +151,7 @@ func (p IDataRiver) CheckoutEnabled() bool {
 	u, err := url.Parse(p.publicURL)
 	return p.enabled && operation_setting.IsPaymentComplianceConfirmed() &&
 		p.CanReconcile() && ValidIDataRiverID(p.project) && ValidIDataRiverID(p.sku) &&
-		idataRiverFee.MatchString(p.platformFeeUSD) &&
+		p.validUnitPrice() && p.validLimits() &&
 		err == nil && u.Scheme == "https" && u.User == nil && u.Hostname() != "" &&
 		strings.Contains(u.Hostname(), ".") && net.ParseIP(u.Hostname()) == nil &&
 		u.Path == "" && u.RawQuery == "" && !u.ForceQuery && !strings.Contains(p.publicURL, "#")
@@ -129,10 +213,32 @@ type idataRiverOrder struct {
 	Project           struct{ ID string } `json:"project"`
 	SKU               struct{ ID string } `json:"sku"`
 	Methods           []struct {
-		Method     string `json:"method"`
-		Enabled    bool   `json:"enabled"`
-		IsPlatform bool   `json:"isPlatform"`
+		Method        string `json:"method"`
+		Enabled       bool   `json:"enabled"`
+		IsPlatform    bool   `json:"isPlatform"`
+		RatioRange    string `json:"ratioRange"`
+		FixedFeeRange string `json:"fixedFeeRange"`
 	} `json:"mPayments"`
+}
+
+// paymentFee returns the consumer-paid gateway fee iDataRiver advertises for
+// the method on this order. Only a single published value is accepted; a range
+// or unknown format leaves the fee unknown (empty) rather than guessing.
+func paymentFee(ratio, fixed string, price decimal.Decimal) (percent, feeUSD string) {
+	m := idataRiverPercent.FindStringSubmatch(strings.TrimSpace(ratio))
+	if m == nil {
+		return "", ""
+	}
+	pct := decimal.RequireFromString(m[1])
+	fee := price.Mul(pct).Div(decimal.NewFromInt(100))
+	if f := strings.TrimSpace(fixed); f != "" {
+		fm := idataRiverFixedFee.FindStringSubmatch(f)
+		if fm == nil {
+			return "", ""
+		}
+		fee = fee.Add(decimal.RequireFromString(fm[1]))
+	}
+	return pct.String(), fee.RoundUp(2).StringFixed(2)
 }
 
 func moneyEquals(n json.Number, expected string) bool {
@@ -152,34 +258,39 @@ func (o idataRiverOrder) matches(row model.IDataRiverPayment) bool {
 	return row.ProviderOrderID != nil && o.ID == *row.ProviderOrderID &&
 		o.Merchant == row.MerchantID && o.ProjectType == "DIGITAL" &&
 		o.Project.ID == row.ProjectID && o.SKU.ID == row.SKUID &&
-		o.Coupon == "" && moneyEquals(o.Quantity, "1") && moneyEquals(o.Price, row.PriceUSD)
+		o.Coupon == "" && moneyEquals(o.Quantity, strconv.Itoa(row.Units)) && moneyEquals(o.Price, row.PriceUSD)
 }
 
-func (p IDataRiver) CreateCheckout(ctx context.Context, userID int, method, requestID string) (model.IDataRiverPayment, error) {
+func (p IDataRiver) CreateCheckout(ctx context.Context, userID int, method, requestID string, usd int) (model.IDataRiverPayment, error) {
 	row := model.IDataRiverPayment{}
 	if !p.CheckoutEnabled() {
 		return row, ErrIDataRiverDisabled
 	}
-	if userID <= 0 || (method != "alipay" && method != "wxpay") || !idataRiverRequest.MatchString(requestID) {
+	if userID <= 0 || method != IDataRiverMethod || !idataRiverRequest.MatchString(requestID) ||
+		usd < p.minUSD || usd > p.maxUSD {
 		return row, ErrIDataRiverRequest
 	}
-	quota, err := model.IDataRiverQuota()
+	credits, quota, rate, err := IDataRiverCredit(usd)
 	if err != nil {
 		return row, err
 	}
+	units := decimal.NewFromInt(int64(usd))
+	price := units.Mul(decimal.RequireFromString(p.unitPriceUSD))
 	row = model.IDataRiverPayment{
 		TradeNo: "IDR_" + common.GetUUID(), RequestID: requestID, UserID: userID,
 		MerchantID: p.merchant, ProjectID: p.project, SKUID: p.sku, Method: method,
-		Quota: quota, PlatformFeeUSD: p.platformFeeUSD,
-		PriceUSD: decimal.NewFromInt(model.IDataRiverCredits).Add(decimal.RequireFromString(p.platformFeeUSD)).StringFixed(2),
-		Status:   model.IDataRiverCreating, NextCheckAt: time.Now().Add(time.Minute).Unix(),
+		Units: usd, Credits: credits, CreditRate: rate, Quota: quota,
+		UnitPriceUSD: p.unitPriceUSD, PriceUSD: price.StringFixed(2),
+		PlatformFeeUSD: price.Sub(units).StringFixed(2),
+		Status:         model.IDataRiverCreating, NextCheckAt: time.Now().Add(time.Minute).Unix(),
+		CreatedAt: time.Now(),
 	}
 	created, err := model.CreateIDataRiverPayment(ctx, &row)
 	if err != nil {
 		return row, err
 	}
 	if !created {
-		if row.Method != method {
+		if row.Method != method || row.Units != usd {
 			return row, ErrIDataRiverRequest
 		}
 		return row, nil
@@ -201,7 +312,7 @@ func (p IDataRiver) CreateCheckout(ctx context.Context, userID int, method, requ
 	}
 	if err := p.call(ctx, http.MethodPost, "/order/add", map[string]any{
 		"projectId": row.ProjectID, "skuId": row.SKUID,
-		"orderInfo": map[string]any{"quantity": 1, "coupon": "", "contactInfo": row.TradeNo},
+		"orderInfo": map[string]any{"quantity": row.Units, "coupon": "", "contactInfo": row.TradeNo},
 	}, &added); err != nil || !ValidIDataRiverID(added.OrderID) {
 		return fail("provider_create_unconfirmed")
 	}
@@ -215,9 +326,11 @@ func (p IDataRiver) CreateCheckout(ctx context.Context, userID int, method, requ
 		return fail("provider_order_mismatch")
 	}
 	available := false
+	var feePercent, feeUSD string
 	for _, m := range order.Methods {
 		if m.Method == method && m.Enabled && m.IsPlatform {
 			available = true
+			feePercent, feeUSD = paymentFee(m.RatioRange, m.FixedFeeRange, price)
 			break
 		}
 	}
@@ -240,16 +353,34 @@ func (p IDataRiver) CreateCheckout(ctx context.Context, userID int, method, requ
 	if err != nil || len(quote.PayURL) > 4096 || payURL.Scheme != "https" || payURL.Hostname() == "" || payURL.User != nil ||
 		!idataRiverCurrency.MatchString(currency) || !idataRiverMoney.MatchString(amount) ||
 		!decimal.RequireFromString(amount).IsPositive() ||
-		(currency == "USD" && decimal.RequireFromString(amount).LessThan(decimal.RequireFromString(row.PriceUSD))) {
+		(currency == "USD" && decimal.RequireFromString(amount).LessThan(price)) {
 		return fail("provider_checkout_invalid")
+	}
+	total := price
+	if feeUSD != "" {
+		total = price.Add(decimal.RequireFromString(feeUSD))
+	}
+	// The rate is derived from the amount iDataRiver actually charges, never
+	// configured locally. A wildly off CNY quote is held for review instead of
+	// being shown to the customer.
+	exchangeRate := ""
+	if currency == "CNY" {
+		r := decimal.RequireFromString(amount).Div(total)
+		if r.LessThan(decimal.NewFromInt(5)) || r.GreaterThan(decimal.NewFromInt(10)) {
+			return fail("provider_checkout_rate_invalid")
+		}
+		exchangeRate = r.StringFixed(4)
 	}
 	if err := model.UpdateIDataRiverCheckout(ctx, &row, map[string]any{
 		"pay_url": quote.PayURL, "pay_currency": currency, "pay_amount": amount,
-		"status": model.IDataRiverPending, "next_check_at": time.Now().Add(time.Minute).Unix(),
+		"payment_fee_percent": feePercent, "payment_fee_usd": feeUSD, "total_usd": total.StringFixed(2),
+		"exchange_rate": exchangeRate,
+		"status":        model.IDataRiverPending, "next_check_at": time.Now().Add(time.Minute).Unix(),
 	}); err != nil {
 		return row, err
 	}
 	row.Status, row.PayURL, row.PayCurrency, row.PayAmount = model.IDataRiverPending, quote.PayURL, currency, amount
+	row.PaymentFeePercent, row.PaymentFeeUSD, row.TotalUSD, row.ExchangeRate = feePercent, feeUSD, total.StringFixed(2), exchangeRate
 	return row, nil
 }
 
@@ -264,18 +395,36 @@ type idataRiverReceipt struct {
 	PaymentFee        json.Number `json:"paymentFee"`
 	PaymentFeeCovered *bool       `json:"paymentFeeCovered"`
 	Profit            json.Number `json:"profit"`
-	// The public docs do not guarantee these two captured-payment fields
-	// on the private receipt. Missing fields must prevent auto-credit.
+	// Not documented on the private receipt. When present they must match
+	// the quoted charge; when absent the documented fields decide.
 	PayCurrency string      `json:"payCurrency"`
 	Amount      json.Number `json:"amount"`
 }
 
 func (r idataRiverReceipt) matches(row model.IDataRiverPayment) bool {
-	return r.Status == "DONE" && r.PayMethod == row.Method && r.PayTo == "platform" &&
-		r.PaymentFeeCovered != nil && !*r.PaymentFeeCovered && idataRiverMoney.MatchString(string(r.PaymentFee)) &&
-		moneyEquals(r.Price, row.PriceUSD) && moneyEquals(r.Quantity, "1") &&
-		moneyEquals(r.PlatformFee, row.PlatformFeeUSD) && moneyEquals(r.Profit, strconv.Itoa(model.IDataRiverCredits)) &&
-		strings.ToUpper(r.PayCurrency) == row.PayCurrency && moneyEquals(r.Amount, row.PayAmount)
+	if r.Status != "DONE" || r.PayMethod != row.Method || r.PayTo != "platform" ||
+		r.PaymentFeeCovered == nil || *r.PaymentFeeCovered ||
+		!moneyEquals(r.Price, row.PriceUSD) || !moneyEquals(r.Quantity, strconv.Itoa(row.Units)) {
+		return false
+	}
+	// The merchant's net (price minus the platform fee) must still cover the
+	// credited value; otherwise the platform fee changed and needs a look.
+	if r.Profit != "" {
+		if !idataRiverMoney.MatchString(string(r.Profit)) {
+			return false
+		}
+		minNet := decimal.NewFromInt(int64(row.Units)).Mul(decimal.RequireFromString("0.99"))
+		if decimal.RequireFromString(string(r.Profit)).LessThan(minNet) {
+			return false
+		}
+	}
+	if r.PayCurrency != "" && strings.ToUpper(r.PayCurrency) != row.PayCurrency {
+		return false
+	}
+	if r.Amount != "" && !moneyEquals(r.Amount, row.PayAmount) {
+		return false
+	}
+	return true
 }
 
 func (p IDataRiver) receipt(ctx context.Context, id string) (idataRiverReceipt, error) {

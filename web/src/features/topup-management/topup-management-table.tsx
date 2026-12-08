@@ -539,7 +539,7 @@ export function TopupManagementTable() {
                       : method === "binance"
                         ? "USDT"
                         : method === "idatariver"
-                          ? "Alipay / WeChat Pay"
+                          ? "Alipay (iDataRiver)"
                         : "SePay QR"}
                   </SelectValue>
                 </SelectTrigger>
@@ -547,7 +547,7 @@ export function TopupManagementTable() {
                   <SelectItem value="all">{t("All transactions")}</SelectItem>
                   <SelectItem value="sepay">SePay QR</SelectItem>
                   <SelectItem value="binance">USDT</SelectItem>
-                  <SelectItem value="idatariver">Alipay / WeChat Pay</SelectItem>
+                  <SelectItem value="idatariver">Alipay (iDataRiver)</SelectItem>
                 </SelectContent>
               </Select>
             </div>

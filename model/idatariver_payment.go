@@ -7,14 +7,12 @@ import (
 	"time"
 
 	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
-	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 const (
 	PaymentProviderIDataRiver = "idatariver"
-	IDataRiverCredits         = 5
 
 	IDataRiverCreating = "creating"
 	IDataRiverPending  = "pending"
@@ -37,17 +35,29 @@ type IDataRiverPayment struct {
 	ProjectID       string  `gorm:"size:128;not null"`
 	SKUID           string  `gorm:"size:128;not null"`
 	Method          string  `gorm:"size:16;not null"`
-	Quota           int
-	PriceUSD        string `gorm:"size:32;not null"`
-	PlatformFeeUSD  string `gorm:"size:32;not null"`
-	PayAmount       string `gorm:"size:32"`
-	PayCurrency     string `gorm:"size:3"`
-	PayURL          string
-	Status          string `gorm:"size:16;not null"`
-	ReviewReason    string `gorm:"size:64"`
-	NextCheckAt     int64  `gorm:"index;not null"`
-	LeaseUntil      int64  `gorm:"not null"`
-	CreatedAt       time.Time
+	// Units is the order quantity: whole USD of credit value (1 unit = 1 USD).
+	Units      int    `gorm:"not null;default:0"`
+	Credits    int64  `gorm:"not null;default:0"`
+	CreditRate string `gorm:"size:32"` // VND per USD used for Credits
+	Quota      int
+	// UnitPriceUSD is the SKU price; PriceUSD = Units * UnitPriceUSD is what
+	// iDataRiver bills before its gateway fee, and PlatformFeeUSD is the
+	// markup over the credit value that covers iDataRiver's platform fee.
+	UnitPriceUSD      string `gorm:"size:32"`
+	PriceUSD          string `gorm:"size:32;not null"`
+	PlatformFeeUSD    string `gorm:"size:32;not null"`
+	PaymentFeePercent string `gorm:"size:16"`
+	PaymentFeeUSD     string `gorm:"size:32"`
+	TotalUSD          string `gorm:"size:32"`
+	ExchangeRate      string `gorm:"size:32"` // pay currency per USD, derived from PayAmount
+	PayAmount         string `gorm:"size:32"`
+	PayCurrency       string `gorm:"size:3"`
+	PayURL            string
+	Status            string `gorm:"size:16;not null"`
+	ReviewReason      string `gorm:"size:64"`
+	NextCheckAt       int64  `gorm:"index;not null"`
+	LeaseUntil        int64  `gorm:"not null"`
+	CreatedAt         time.Time
 }
 
 func (IDataRiverPayment) TableName() string { return "idatariver_payments" }
@@ -63,9 +73,9 @@ type IDataRiverHistory struct {
 func CreateIDataRiverPayment(ctx context.Context, p *IDataRiverPayment) (bool, error) {
 	duplicate := errors.New("duplicate iDataRiver request")
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		topUp := TopUp{UserId: p.UserID, TradeNo: p.TradeNo, Amount: IDataRiverCredits,
+		topUp := TopUp{UserId: p.UserID, TradeNo: p.TradeNo, Amount: p.Credits,
 			PaymentMethod: "idatariver_" + p.Method, PaymentProvider: PaymentProviderIDataRiver,
-			Status: common.TopUpStatusPending, CreateTime: p.CreatedAt.Unix()}
+			Status: common.TopUpStatusPending, CreateTime: common.GetTimestamp()}
 		if err := tx.Create(&topUp).Error; err != nil {
 			return err
 		}
@@ -195,7 +205,7 @@ func FinishIDataRiverCheck(ctx context.Context, id int, lease int64, status, rea
 	})
 	if err == nil && credited {
 		syncCreditUserQuotaCache(p.UserID, p.Quota, "idatariver topup")
-		RecordTopupLog(p.UserID, fmt.Sprintf("iDataRiver: %d credits / %s", IDataRiverCredits, p.TradeNo), "", "idatariver_"+p.Method, PaymentProviderIDataRiver)
+		RecordTopupLog(p.UserID, fmt.Sprintf("iDataRiver: %d credits (%d USD) / %s", p.Credits, p.Units, p.TradeNo), "", "idatariver_"+p.Method, PaymentProviderIDataRiver)
 	}
 	return err
 }
@@ -230,8 +240,4 @@ func EnrichIDataRiverTopUps(topUps []*TopUp, admin bool) error {
 		topUp.IDataRiver = history[topUp.Id]
 	}
 	return nil
-}
-
-func IDataRiverQuota() (int, error) {
-	return common.WalletQuotaFromDecimalStrict(decimal.NewFromInt(IDataRiverCredits).Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 }

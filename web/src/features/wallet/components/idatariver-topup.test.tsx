@@ -12,10 +12,12 @@ vi.mock("../api", () => ({
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
+const limits = { min_usd: 1, max_usd: 230, unit_price_usd: "1.03", credits_per_usd: 26 };
 const order = {
-  trade_no: "IDR_abc", method: "wxpay", price_usd: "5.16", platform_fee_usd: "0.16",
-  credits: 5, pay_amount: "38.25", pay_currency: "CNY", pay_url: "https://checkout.example/pay",
-  status: "pending",
+  trade_no: "IDR_abc", method: "alipay", amount_usd: 20, credits: 520, unit_price_usd: "1.03",
+  price_usd: "20.60", platform_fee_usd: "0.60", payment_fee_percent: "6", payment_fee_usd: "1.24",
+  total_usd: "21.84", exchange_rate: "7.1800", pay_amount: "156.81", pay_currency: "CNY",
+  pay_url: "https://checkout.example/pay", status: "pending",
 };
 
 afterEach(() => {
@@ -23,30 +25,45 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-describe("iDataRiver fixed-credit checkout", () => {
-  it("shows the API total unchanged before opening hosted checkout", async () => {
+describe("iDataRiver Alipay checkout", () => {
+  it("sends the chosen amount and shows the provider breakdown unchanged", async () => {
     api.create.mockResolvedValue({ success: true, data: order });
     api.read.mockResolvedValue({ success: true, data: order });
-    render(<IDataRiverTopup enabled onPaid={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "WeChat Pay" }));
-    fireEvent.click(screen.getByRole("button", { name: "Get payment total" }));
+    render(<IDataRiverTopup enabled limits={limits} onPaid={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "20 USD" }));
+    expect(screen.getByTestId("receive-total").textContent).toContain("520");
+    expect(screen.getByText("20.60 USD")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create payment" }));
 
-    expect((await screen.findByRole("link", { name: "Continue to payment" })).getAttribute("href")).toBe(order.pay_url);
-    expect(screen.getByText("38.25 CNY")).toBeTruthy();
-    expect(screen.getByTestId("receive-total").textContent).toContain("5");
-    expect(screen.getByText(/Platform fee: 0.16 USD/)).toBeTruthy();
+    expect((await screen.findByRole("link", { name: "Pay with Alipay" })).getAttribute("href")).toBe(order.pay_url);
+    const breakdown = screen.getByTestId("idatariver-breakdown").textContent;
+    expect(breakdown).toContain("156.81 CNY");
+    expect(breakdown).toContain("Alipay fee (6%)1.24 USD");
+    expect(breakdown).toContain("iDataRiver platform fee0.60 USD");
+    expect(breakdown).toContain("1 USD ≈ 7.1800 CNY");
     expect(api.create).toHaveBeenCalledOnce();
-    expect(api.create).toHaveBeenCalledWith("wxpay", expect.any(String));
+    expect(api.create).toHaveBeenCalledWith("alipay", expect.any(String), 20);
   });
 
-  it("reuses the same request ID after a lost response", async () => {
+  it("accepts a custom amount and blocks values outside the limits", () => {
+    render(<IDataRiverTopup enabled limits={limits} onPaid={vi.fn()} />);
+    const input = screen.getByLabelText("Or enter another amount (USD)");
+    fireEvent.change(input, { target: { value: "231" } });
+    expect(screen.getByRole("alert").textContent).toContain("1 to 230");
+    expect((screen.getByRole("button", { name: "Create payment" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "37" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("receive-total").textContent).toContain("962");
+  });
+
+  it("reuses the same request ID after a lost response for the same amount", async () => {
     api.create.mockRejectedValueOnce(new Error("disconnected")).mockResolvedValueOnce({ success: true, data: order });
     api.read.mockResolvedValue({ success: true, data: order });
-    render(<IDataRiverTopup enabled onPaid={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Get payment total" }));
+    render(<IDataRiverTopup enabled limits={limits} onPaid={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Create payment" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Get payment total" }));
-    await screen.findByRole("link", { name: "Continue to payment" });
+    fireEvent.click(screen.getByRole("button", { name: "Create payment" }));
+    await screen.findByRole("link", { name: "Pay with Alipay" });
     expect(api.create.mock.calls[0]).toEqual(api.create.mock.calls[1]);
   });
 
@@ -56,8 +73,8 @@ describe("iDataRiver fixed-credit checkout", () => {
     render(<IDataRiverTopup resumeTradeNo={order.trade_no} enabled={false} onPaid={onPaid} />);
     expect(await screen.findByText("Needs administrator review")).toBeTruthy();
     expect(onPaid).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Get payment total" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Continue to payment" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create payment" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Pay with Alipay" })).toBeNull();
   });
 
   it("refreshes the wallet only after the server reports credit", async () => {

@@ -69,11 +69,11 @@ describe("wallet cleanup preserves supported payment paths", () => {
   });
   it("offers iDataRiver only when allowed by the backend", async () => {
     const previous = mocks.topupInfo;
-    mocks.topupInfo = { ...previous, enable_idatariver_topup: true };
+    mocks.topupInfo = { ...previous, enable_idatariver_topup: true, idatariver: { min_usd: 1, max_usd: 230, unit_price_usd: "1.03", credits_per_usd: 26 } };
     try {
       render(<Wallet />);
-      await userEvent.click(await screen.findByRole("button", { name: "Alipay / WeChat Pay" }));
-      expect(screen.getByRole("button", { name: "Get payment total" })).toBeTruthy();
+      await userEvent.click(await screen.findByRole("button", { name: "Alipay" }));
+      expect(screen.getByRole("button", { name: "Tạo đơn thanh toán" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Bank QR" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "USDT" })).toBeTruthy();
     } finally {

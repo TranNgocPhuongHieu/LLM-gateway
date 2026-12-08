@@ -15,27 +15,37 @@ the public README. Deployment is in [DEPLOY.md](DEPLOY.md).
   reconciliation are stored in the top-up/payment models. Old Epay/Stripe
   records stay readable, but those gateways no longer create orders.
 
-### iDataRiver (Alipay / WeChat Pay)
+### iDataRiver (Alipay)
 
-Disabled by default. The first release supports one repeat-sale DIGITAL SKU
-per order for 5 API credits, converted with the existing `QuotaPerUnit`.
-No custom amounts or bonuses. With a verified USD 0.16 platform fee, the SKU
-must cost USD 5.16. The backend refuses to open checkout if the SKU price
-differs from USD 5 plus the configured fee or if iDataRiver says the merchant
-covers the gateway fee. In Merchant Settings → Payments, set the customer to
-pay the gateway fee. The Wallet shows `order/pay`'s total and currency without
-adding that fee again.
+Disabled by default. Only Alipay is offered (WeChat Pay is not enabled on the
+merchant account). Customers choose any whole-dollar amount between
+`IDATARIVER_MIN_USD` and `IDATARIVER_MAX_USD`; the order is the repeat-sale
+SKU "1 USD of credit" with `quantity = amount`. The SKU price
+(`IDATARIVER_UNIT_PRICE_USD`, e.g. `1.03`) carries iDataRiver's 3% platform
+fee, so the merchant nets about USD 1 per unit. The Alipay fee (6%) is added
+by iDataRiver on top because the merchant setting makes the consumer pay the
+gateway fee; the backend refuses checkout if iDataRiver reports
+`paymentFeeCovered: true`.
+
+Credits use the USD/VND rate configured for USDT top-ups
+(`BinanceUSDTConfig.usdt_to_vnd`, currently 26,000 → 1 USD = 26 credit) and
+the site rate for quota, like SePay and Binance. The CNY total and the rate
+shown in the Wallet come from `order/pay` (`amount`, `payCurrency`); the rate
+is `amount / total USD` and a quote outside 5–10 CNY/USD is held for review.
+The fee percentage comes from the order's `mPayments[].ratioRange`. Nothing is
+hard-coded and no fee is added twice.
 
 Backend environment:
 
 | Variable | Value |
 | --- | --- |
-| `IDATARIVER_CHECKOUT_ENABLED` | Leave unset or `false` until the rollout gates below pass. |
-| `IDATARIVER_MERCHANT_ID` | Merchant ID. |
-| `IDATARIVER_PROJECT_ID` | Approved DIGITAL project ID. |
-| `IDATARIVER_SKU_ID` | The repeat-sale SKU ID for 5 API credits. |
+| `IDATARIVER_CHECKOUT_ENABLED` | `true` to show Alipay in the Wallet. Leave unset until the real-charge test passes. |
+| `IDATARIVER_MERCHANT_ID` | Merchant ID (Merchant Dashboard). |
+| `IDATARIVER_PROJECT_ID` | DIGITAL project ID. |
+| `IDATARIVER_SKU_ID` | Repeat-sale SKU worth 1 USD of credit. |
+| `IDATARIVER_UNIT_PRICE_USD` | The SKU's price, `1.00`–`1.20`, two decimals; must equal the dashboard price. |
+| `IDATARIVER_MIN_USD` / `IDATARIVER_MAX_USD` | Optional, default `1` / `230`. Keep `max × unit price × 1.06` under the USD 253 Alipay limit. The SKU's max quantity must be at least the max. |
 | `IDATARIVER_PUBLIC_URL` | Gateway HTTPS origin, e.g. `https://llm.trnhieu.dev`; no path. |
-| `IDATARIVER_PLATFORM_FEE_USD` | Verified per-order platform fee, e.g. `0.16` only if confirmed for this SKU. If the fee changes, update the SKU price and this value together before reopening checkout. |
 | `IDATARIVER_DEVELOPER_SECRET` | Configure only in the protected backend environment. Never paste into the UI, source, or logs. |
 
 Callback URL: **`https://llm.trnhieu.dev/api/payment/idatariver/webhook`**.
@@ -52,24 +62,28 @@ go test ./controller ./service ./model -run IDataRiver -count=1
 (cd web && npm run build:check)
 ```
 
-**Before enabling for customers:** confirm MCC approval and both payment
-methods for the approved credit SKU. On an isolated environment and with
-separate authorization for a real charge, verify the full merchant response:
-`order/info` must report `DONE`, the expected merchant/project/SKU and USD
-order price. The private `order/list` receipt must match the channel, fee
-payer, actual platform fee, net USD 5, and amount/currency shown at checkout.
-The public API docs do not guarantee that the receipt exposes the captured
-`amount` and `payCurrency` fields used by the mocks. Confirm the authoritative
-fields with iDataRiver and validate the mapping; if absent or different, the
-current code sends the order to manual review rather than crediting it. Confirm
-that a repeated callback does not re-credit, and verify a refund is flagged
-without deducting quota. Do not promote until this real-response contract and
-the fee configuration pass.
+**Verification (how a payment is credited):** the callback is not signed by
+iDataRiver, so its body is never trusted; it only schedules a check of the
+order ID. The reconciler (also every minute without a callback) reads
+`order/info` with the Developer Secret and credits only when the order is
+`DONE` and matches the stored merchant, project, SKU, `quantity` and total
+`price`, and the private `order/list` receipt shows `payMethod=alipay`,
+`payTo=platform`, consumer-paid fee, the same price/quantity, a net profit of at
+least 99% of the credited USD, and (when present) the same captured
+`amount`/`payCurrency`. Crediting runs in one transaction on locked rows, so
+repeated callbacks or two workers cannot credit twice. Any mismatch goes to
+Top-up Management → Needs review.
+
+**Before enabling for customers:** run one real Alipay charge on an isolated
+environment (step-by-step guide in PR #67). Confirm that `order/info.price`
+is the order total for `quantity > 1` (the code assumes so; otherwise checkout
+lands in review), that the order credits once, that a repeated callback does
+not re-credit, and that a refund is flagged without deducting quota.
 
 Startup adds `idatariver_payments` through the existing migration path. No
 backfill. To stop taking new orders, set checkout to `false` while retaining the
 merchant ID and secret for outstanding reconciliation and refund callbacks.
-Use **Top-up Management → Needs review → Alipay / WeChat Pay** to find the
+Use **Top-up Management → Needs review → Alipay (iDataRiver)** to find the
 provider order ID and review reason; reconcile refunds with the merchant
 console and the existing audited wallet procedures. Native payment amounts
 appear separately by currency as gross completed payments; iDataRiver does not

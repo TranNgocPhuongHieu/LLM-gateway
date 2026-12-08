@@ -36,7 +36,7 @@ func setupAdminTopUpListDB(t *testing.T) *gorm.DB {
 		common.SetDatabaseTypes(oldMainType, oldLogType)
 		_ = connection.Close()
 	})
-	if err := db.AutoMigrate(&TopUp{}, &SepayPayment{}, &BinanceTopUp{}, &BinanceDeposit{}); err != nil {
+	if err := db.AutoMigrate(&TopUp{}, &SepayPayment{}, &BinanceTopUp{}, &BinanceDeposit{}, &IDataRiverPayment{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

@@ -39,6 +39,7 @@ export type TopupInfoResponse = ApiResponse<TopupInfo>
 export interface TopupInfo {
   enable_sepay_topup?: boolean
   enable_binance_topup?: boolean
+  enable_idatariver_topup?: boolean
   binance_min_usdt?: string
   binance_max_usdt?: string
   binance_addresses?: Record<string, string>
@@ -74,6 +75,21 @@ export interface UserWalletData {
  */
 export type TopupStatus = 'success' | 'pending' | 'expired'
 
+export type IDataRiverMethod = 'alipay' | 'wxpay'
+export type IDataRiverStatus = 'creating' | 'pending' | 'paid' | 'expired' | 'review' | 'refund'
+
+export interface IDataRiverOrder {
+  trade_no: string
+  status: IDataRiverStatus
+  method: IDataRiverMethod
+  credits: number
+  price_usd: string
+  platform_fee_usd: string
+  pay_amount: string
+  pay_currency: string
+  pay_url?: string
+}
+
 /**
  * Topup billing record
  */
@@ -82,6 +98,7 @@ export interface TopupRecord {
   payment_provider?: string
   sepay?: { flow?: string; credits: number; amount_vnd: number; verification_status: string; verification_reason?: string; order_id?: string; transaction_id?: string; created_at?: string; expires_at?: string }
   binance?: { amount_usdt: string; requested_amount_usdt?: string; payable_amount_usdt?: string; network: string; status: string; verification_reason?: string; matched_deposit_id?: number; deposit?: { tx_id?: string; amount_usdt?: string; match_status?: string; review_reason?: string; confirm_times?: string } }
+  idatariver?: { status: IDataRiverStatus; pay_amount?: string; pay_currency?: string; provider_order_id?: string; review_reason?: string }
   /** Record ID */
   id: number
   /** User ID */

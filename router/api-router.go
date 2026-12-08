@@ -51,6 +51,7 @@ func SetApiRouter(router *gin.Engine) {
 
 		apiRouter.POST("/payment/sepay/ipn", anonymousRequestBodyLimit, controller.SepayIPN)
 		apiRouter.POST("/payment/sepay/webhook", anonymousRequestBodyLimit, controller.SepayBankWebhook)
+		apiRouter.POST("/payment/idatariver/webhook", anonymousRequestBodyLimit, controller.IDataRiverWebhook)
 
 		// Universal secure verification routes
 		apiRouter.GET("/verify/methods", middleware.UserAuth(), middleware.DisableCache(), controller.GetVerificationMethods)
@@ -100,6 +101,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/binance/config", controller.BinancePublicConfig)
 				selfRoute.POST("/binance/claim", middleware.CriticalRateLimit(), controller.ClaimBinanceTransaction)
 				selfRoute.GET("/binance/orders/:trade_no", controller.GetBinanceOrder)
+				selfRoute.POST("/idatariver/orders", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("idatariver"), controller.CreateIDataRiverOrder)
+				selfRoute.GET("/idatariver/orders/:trade_no", controller.GetIDataRiverOrder)
 				selfRoute.PUT("/setting", controller.UpdateUserSetting)
 
 				// 2FA routes

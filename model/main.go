@@ -338,6 +338,7 @@ func migrateDB() error {
 		&BinanceDeposit{},
 		&BinancePollCheckpoint{},
 		&BinanceSettlementAudit{},
+		&IDataRiverPayment{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},

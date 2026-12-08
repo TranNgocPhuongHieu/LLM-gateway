@@ -23,6 +23,8 @@ import type {
   ApiResponse,
   TopupInfoResponse,
   BillingHistoryResponse,
+  IDataRiverMethod,
+  IDataRiverOrder,
 } from './types'
 
 // ============================================================================
@@ -41,6 +43,16 @@ export function isApiSuccess(response: ApiResponse): boolean {
  */
 export async function getTopupInfo(): Promise<TopupInfoResponse> {
   const res = await api.get('/api/user/topup/info')
+  return res.data
+}
+
+export async function createIDataRiverOrder(method: IDataRiverMethod, requestId: string): Promise<ApiResponse<IDataRiverOrder>> {
+  const res = await api.post('/api/user/idatariver/orders', { method, request_id: requestId })
+  return res.data
+}
+
+export async function getIDataRiverOrder(tradeNo: string): Promise<ApiResponse<IDataRiverOrder>> {
+  const res = await api.get(`/api/user/idatariver/orders/${encodeURIComponent(tradeNo)}`)
   return res.data
 }
 

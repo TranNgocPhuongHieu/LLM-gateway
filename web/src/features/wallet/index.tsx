@@ -26,12 +26,14 @@ import { BillingHistory } from "./components/dialogs/billing-history-dialog";
 import { WalletStatsCard } from "./components/wallet-stats-card";
 import { SepayTopup } from "./components/sepay-topup";
 import { BinanceUsdtTopup } from "./components/binance-usdt-topup";
+import { IDataRiverTopup } from "./components/idatariver-topup";
 import { TopupSupportNote } from "./components/topup-parts";
 import { useTopupInfo } from "./hooks";
 import type { UserWalletData } from "./types";
 
 interface WalletProps {
   initialShowHistory?: boolean;
+  iDataRiverTradeNo?: string;
 }
 
 export function Wallet(props: WalletProps) {
@@ -41,13 +43,16 @@ export function Wallet(props: WalletProps) {
   const [user, setUser] = useState<UserWalletData | null>(null);
   const [userLoading, setUserLoading] = useState(true);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
-  const [topupTab, setTopupTab] = useState<"sepay" | "binance">("sepay");
+  const [topupTab, setTopupTab] = useState<"sepay" | "binance" | "idatariver">(
+    props.iDataRiverTradeNo ? "idatariver" : "sepay",
+  );
   const showHistory = () =>
     document
       .getElementById("wallet-history")
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   const { topupInfo } = useTopupInfo();
+  const showIDataRiver = !!(topupInfo?.enable_idatariver_topup || props.iDataRiverTradeNo);
 
   // Fetch and refresh user data
   const fetchUser = useCallback(async () => {
@@ -101,6 +106,14 @@ export function Wallet(props: WalletProps) {
                       USDT
                     </button>
                   ) : null}
+                  {showIDataRiver && (
+                    <button type="button"
+                      className={`rounded-lg px-5 py-2 text-sm font-semibold ${topupTab === "idatariver" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                      onClick={() => setTopupTab("idatariver")}
+                    >
+                      Alipay / WeChat Pay
+                    </button>
+                  )}
                 </div>
                 <TopupSupportNote vi={vi} />
               </div>
@@ -112,14 +125,23 @@ export function Wallet(props: WalletProps) {
                     setHistoryRefreshKey((key) => key + 1);
                   }}
                 />
-              ) : (
+              ) : topupTab === "binance" ? (
                 <BinanceUsdtTopup
                   onPaid={() => {
                     void fetchUser();
                     setHistoryRefreshKey((key) => key + 1);
                   }}
                 />
-              )}
+              ) : showIDataRiver ? (
+                <IDataRiverTopup
+                  enabled={!!topupInfo?.enable_idatariver_topup}
+                  resumeTradeNo={props.iDataRiverTradeNo}
+                  onPaid={() => {
+                    void fetchUser();
+                    setHistoryRefreshKey((key) => key + 1);
+                  }}
+                />
+              ) : null}
             </div>
           ) : null}
 

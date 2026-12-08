@@ -34,6 +34,7 @@ type idataRiverMock struct {
 	payAmount    string
 	receipt      string
 	createFailed bool
+	quantity     int // expected order/add quantity; 0 means 5
 	projectType  string
 	stock        string
 	globalPrice  bool // live setup: one global fixed pricing, SKU pricingScope global
@@ -69,7 +70,7 @@ func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
 			SKUID     string `json:"skuId"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ProjectID != "project" || body.SKUID != "sku" ||
-			body.OrderInfo.Quantity != 5 || !strings.HasPrefix(body.OrderInfo.ContactInfo, "IDR_") {
+			body.OrderInfo.Quantity != max(m.quantity, 5) || !strings.HasPrefix(body.OrderInfo.ContactInfo, "IDR_") {
 			m.t.Error("incorrect SKU quantity request")
 		}
 		out = `{"orderId":"provider-order"}`
@@ -522,5 +523,47 @@ func TestIDataRiverReadRetryStopsWhenContextIsDone(t *testing.T) {
 	})}}
 	if err := p.call(ctx, http.MethodGet, "/project/detail?id=x", nil, &map[string]any{}); err == nil || calls != 1 {
 		t.Fatalf("calls=%d err=%v, want one call and an error", calls, err)
+	}
+}
+
+func TestIDataRiverCreditsUseUSDTBonusTiers(t *testing.T) {
+	p, mock, userID := setupIDataRiverMock(t)
+	mock.quantity = 50
+	cfg := model.DefaultBinanceConfig()
+	cfg.Addresses = map[string]string{BinanceNetworkBEP20: "0xfixture", BinanceNetworkTRC20: "t-fixture"}
+	cfg.BonusTiers = []model.BinanceBonusTier{{MinUSDT: "10", MaxUSDT: "20", Percent: "0"}, {MinUSDT: "20", MaxUSDT: "50", Percent: "5"},
+		{MinUSDT: "50", MaxUSDT: "100", Percent: "7.5"}, {MinUSDT: "100", Percent: "10"}}
+	if err := model.SaveBinanceConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, baseQuota, _, err := IDataRiverCredit(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for usd, want := range map[int]struct{ credits, vnd int64 }{1: {26, 26000}, 19: {494, 494000}, 20: {546, 546000},
+		50: {1397, 1397500}, 99: {2767, 2767050}, 100: {2860, 2860000}, 225: {6435, 6435000}} {
+		credits, quota, rate, err := IDataRiverCredit(usd)
+		if err != nil || credits != want.credits || rate != "26000" {
+			t.Fatalf("%d USD: credits=%d rate=%s err=%v, want %d", usd, credits, rate, err, want.credits)
+		}
+		// Quota follows the credited VND (base + bonus), like USDT top-ups.
+		if wantQuota := decimal.NewFromInt(int64(baseQuota)).Mul(decimal.NewFromInt(want.vnd)).Div(decimal.NewFromInt(26000)).IntPart(); int64(quota) < wantQuota-1 || int64(quota) > wantQuota+1 {
+			t.Fatalf("%d USD: quota=%d, want about %d", usd, quota, wantQuota)
+		}
+	}
+	limits, ok := p.Limits(t.Context())
+	if !ok || limits.CreditsPerUSD != 26 || limits.RateVND != "26000" || len(limits.BonusTiers) != 4 || limits.BonusTiers[2].Percent != "7.5" {
+		t.Fatalf("limits must expose the base rate and USDT tiers: %+v %v", limits, ok)
+	}
+	row, err := p.CreateCheckout(t.Context(), userID, "alipay", "fixture-request-bonus-50", 50)
+	if err != nil || row.Credits != 1397 || row.Units != 50 {
+		t.Fatalf("checkout must lock bonus credits: credits=%d units=%d err=%v", row.Credits, row.Units, err)
+	}
+	cfg.BonusTiers = []model.BinanceBonusTier{{MinUSDT: "x", Percent: "5"}}
+	if err := model.SaveBinanceConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := IDataRiverCredit(50); err == nil {
+		t.Fatal("an invalid bonus tier must fail closed")
 	}
 }

@@ -85,6 +85,10 @@ export interface IDataRiverLimits {
   unit_price_usd: string
   surcharge_percent: string
   credits_per_usd: number
+  /** USD→VND rate shared with USDT top-ups (1 credit = 1,000 VND). */
+  rate_vnd?: string
+  /** USDT bonus tiers, applied to the USD top-up value. */
+  bonus_tiers?: { min_usdt: string; max_usdt?: string; bonus_percent: string }[]
 }
 
 export interface IDataRiverOrder {

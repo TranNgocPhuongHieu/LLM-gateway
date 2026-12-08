@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { IDataRiverTopup } from "./idatariver-topup";
+import { IDataRiverTopup, idataRiverCredits } from "./idatariver-topup";
 
 const api = vi.hoisted(() => ({ create: vi.fn(), read: vi.fn() }));
 vi.mock("../api", () => ({
@@ -44,6 +44,34 @@ describe("iDataRiver Alipay checkout", () => {
     expect(breakdown).toContain("1 USD ≈ 7.1800 CNY");
     expect(api.create).toHaveBeenCalledOnce();
     expect(api.create).toHaveBeenCalledWith("alipay", expect.any(String), 20);
+  });
+
+  it("previews USDT bonus tiers exactly like the server", () => {
+    const tiered = {
+      ...limits,
+      rate_vnd: "26000",
+      bonus_tiers: [
+        { min_usdt: "10", max_usdt: "20", bonus_percent: "0" },
+        { min_usdt: "20", max_usdt: "50", bonus_percent: "5" },
+        { min_usdt: "50", max_usdt: "100", bonus_percent: "7.5" },
+        { min_usdt: "100", bonus_percent: "10" },
+      ],
+    };
+    // Same cases as service.TestIDataRiverCreditsUseUSDTBonusTiers.
+    for (const [usd, total] of [[1, 26], [19, 494], [20, 546], [50, 1397], [99, 2767], [100, 2860], [225, 6435]]) {
+      const q = idataRiverCredits(usd, tiered);
+      expect(q.base + q.bonus).toBe(total);
+    }
+    render(<IDataRiverTopup enabled limits={tiered} onPaid={vi.fn()} />);
+    expect(screen.getByText(/Bonus: from 20 USD \+5% · from 50 USD \+7.5% · from 100 USD \+10%/)).toBeTruthy();
+    const input = screen.getByLabelText("Or enter another amount (USD)");
+    fireEvent.change(input, { target: { value: "50" } });
+    expect(screen.getByTestId("receive-total").textContent).toContain("1,397");
+    fireEvent.change(input, { target: { value: "15" } });
+    expect(screen.getByTestId("receive-total").textContent).toContain("390");
+    expect(screen.getByTestId("next-tier-hint").textContent).toBe("Add 5 USD to get a 5% bonus (+26 credit).");
+    fireEvent.change(input, { target: { value: "150" } });
+    expect(screen.queryByTestId("next-tier-hint")).toBeNull();
   });
 
   it("accepts a custom amount and blocks values outside the limits", () => {

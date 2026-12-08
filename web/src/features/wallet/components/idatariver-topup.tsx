@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { normalizeInterfaceLanguage } from "@/i18n/languages";
 import { createIDataRiverOrder, getIDataRiverOrder, isApiSuccess } from "../api";
 import type { IDataRiverLimits, IDataRiverOrder, IDataRiverStatus } from "../types";
-import { PresetGrid, ReceiveSummary, SupportLink, TopupSteps } from "./topup-parts";
+import { NextTierHint, PresetGrid, ReceiveSummary, SupportLink, TopupSteps, nextTier } from "./topup-parts";
 
 export const IDATARIVER_PRESETS = [5, 10, 20, 50, 100];
 const statusLabel: Record<IDataRiverStatus, [string, string]> = {
@@ -23,6 +23,27 @@ const maxRefreshes = 60;
 
 export const validIDataRiverAmount = (amount: number, limits?: IDataRiverLimits) =>
   !!limits && Number.isInteger(amount) && amount >= limits.min_usd && amount <= limits.max_usd;
+
+// Mirrors model.BinanceConfig.BonusFor: first tier with min <= amount < max.
+export const idataRiverBonusPercent = (amount: number, limits?: IDataRiverLimits) => {
+  for (const tier of limits?.bonus_tiers ?? []) {
+    if (amount < Number(tier.min_usdt)) continue;
+    if (tier.max_usdt && amount >= Number(tier.max_usdt)) continue;
+    return Number(tier.bonus_percent) || 0;
+  }
+  return 0;
+};
+
+// Mirrors service.IDataRiverCredit (server is authoritative): VND is floored
+// before and after the bonus, credits are whole thousands of VND.
+export const idataRiverCredits = (amount: number, limits?: IDataRiverLimits) => {
+  const rate = Number(limits?.rate_vnd) || (limits?.credits_per_usd ?? 0) * 1000;
+  const percent = idataRiverBonusPercent(amount, limits);
+  const baseVND = Math.floor(amount * rate);
+  const bonusVND = Math.floor((baseVND * percent) / 100);
+  const base = Math.floor(baseVND / 1000);
+  return { base, bonus: Math.floor((baseVND + bonusVND) / 1000) - base, percent };
+};
 
 export function IDataRiverTopup({
   resumeTradeNo,
@@ -126,6 +147,19 @@ export function IDataRiverTopup({
   }
 
   const locked = busy || !!tradeNo;
+  const quote = valid ? idataRiverCredits(amount, limits) : null;
+  const tiers = (limits?.bonus_tiers ?? [])
+    .map((tier) => ({ min: Number(tier.min_usdt), percent: Number(tier.bonus_percent) }))
+    .filter((tier) => tier.percent > 0);
+  const upgrade = quote && !tradeNo ? nextTier(amount, quote.percent, tiers, limits?.max_usd) : null;
+  // A placed order shows its locked credits; split them only when the
+  // current tiers still explain the total.
+  const orderQuote = order ? idataRiverCredits(Number(order.amount_usd), limits) : null;
+  const summary = order
+    ? orderQuote && orderQuote.base + orderQuote.bonus === order.credits
+      ? orderQuote
+      : { base: order.credits, bonus: 0, percent: 0 }
+    : quote;
   const estimatePrice =
     valid && limits ? (amount * Number(limits.unit_price_usd)).toFixed(2) : null;
   const rows: [string, string, boolean?][] = order
@@ -164,8 +198,8 @@ export function IDataRiverTopup({
         <p className="mt-2 text-sm text-muted-foreground">
           {limits
             ? s(
-                `Nạp từ ${limits.min_usd} đến ${limits.max_usd} USD (số nguyên). 1 USD = ${format(limits.credits_per_usd)} credit. Phụ thu dịch vụ ${limits.surcharge_percent}% và phí Alipay do người nạp chịu, hiển thị rõ trước khi thanh toán.`,
-                `Top up ${limits.min_usd}–${limits.max_usd} USD (whole dollars). 1 USD = ${format(limits.credits_per_usd)} credit. A ${limits.surcharge_percent}% service surcharge and the Alipay fee are paid by you and shown before you pay.`,
+                `Nạp từ ${limits.min_usd} đến ${limits.max_usd} USD (số nguyên). 1 USD = ${format(limits.credits_per_usd)} credit.${tiers.length ? ` Thưởng: ${tiers.map((tier) => `từ ${format(tier.min)} USD +${format(tier.percent)}%`).join(" · ")}.` : ""} Phụ thu dịch vụ ${limits.surcharge_percent}% và phí Alipay do người nạp chịu, hiển thị rõ trước khi thanh toán.`,
+                `Top up ${limits.min_usd}–${limits.max_usd} USD (whole dollars). 1 USD = ${format(limits.credits_per_usd)} credit.${tiers.length ? ` Bonus: ${tiers.map((tier) => `from ${format(tier.min)} USD +${format(tier.percent)}%`).join(" · ")}.` : ""} A ${limits.surcharge_percent}% service surcharge and the Alipay fee are paid by you and shown before you pay.`,
               )
             : s("Nạp qua Alipay đang tạm tắt.", "Alipay top-up is currently unavailable.")}
         </p>
@@ -180,7 +214,7 @@ export function IDataRiverTopup({
               presets={IDATARIVER_PRESETS.filter((p) => validIDataRiverAmount(p, limits)).map((preset) => ({
                 value: String(preset),
                 label: `${preset} USD`,
-                bonusCredits: 0,
+                bonusCredits: idataRiverCredits(preset, limits).bonus,
               }))}
             />
             <label htmlFor="idatariver-amount" className="text-sm font-semibold">
@@ -208,11 +242,9 @@ export function IDataRiverTopup({
         <ReceiveSummary
           vi={vi}
           format={format}
-          baseCredits={
-            order ? order.credits : valid && limits ? amount * limits.credits_per_usd : null
-          }
-          bonusCredits={0}
-          bonusPercent={0}
+          baseCredits={summary ? summary.base : null}
+          bonusCredits={summary?.bonus ?? 0}
+          bonusPercent={summary?.percent ?? 0}
           aside={
             <>
               <p className="text-xs text-muted-foreground">
@@ -222,6 +254,14 @@ export function IDataRiverTopup({
             </>
           }
         />
+        {upgrade && (
+          <NextTierHint>
+            {s(
+              `Nạp thêm ${format(upgrade.min - amount)} USD để được thưởng ${format(upgrade.percent)}% (+${format(idataRiverCredits(upgrade.min, limits).bonus)} credit).`,
+              `Add ${format(upgrade.min - amount)} USD to get a ${format(upgrade.percent)}% bonus (+${format(idataRiverCredits(upgrade.min, limits).bonus)} credit).`,
+            )}
+          </NextTierHint>
+        )}
         {enabled && limits && !valid && !tradeNo && (
           <p role="alert" className="mb-3 text-sm text-destructive">
             {s(

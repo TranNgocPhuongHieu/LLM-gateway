@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -38,6 +39,7 @@ type idataRiverMock struct {
 	globalPrice  bool // live setup: one global fixed pricing, SKU pricingScope global
 	unitPrice    string
 	catalogCalls int
+	onAdd        func() // runs before order/add answers, e.g. a client disconnect
 }
 
 func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
@@ -52,6 +54,9 @@ func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
 	switch r.Method + " " + r.URL.Path {
 	case "POST /mapi/order/add":
 		m.adds++
+		if m.onAdd != nil {
+			m.onAdd()
+		}
 		if m.createFailed {
 			return nil, errors.New("fixture ambiguous timeout")
 		}
@@ -459,5 +464,21 @@ func TestIDataRiverCheckoutUsesFreshPriceAndStock(t *testing.T) {
 	mock.stock = "3" // sold since the wallet page cached the catalog
 	if _, err := p.CreateCheckout(t.Context(), uid, "alipay", "fixture-request-001", 5); !errors.Is(err, ErrIDataRiverRequest) || mock.adds != 0 {
 		t.Fatalf("checkout must re-read stock: %v", err)
+	}
+}
+
+func TestIDataRiverCheckoutRecordsOutcomeAfterClientDisconnect(t *testing.T) {
+	p, mock, uid := setupIDataRiverMock(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	mock.createFailed, mock.onAdd = true, cancel
+	row, err := p.CreateCheckout(ctx, uid, "alipay", "fixture-request-disconnect", 5)
+	if err != nil || row.Status != model.IDataRiverReview {
+		t.Fatalf("disconnect during order/add: status %q, %v", row.Status, err)
+	}
+	var got model.IDataRiverPayment
+	if err := model.DB.First(&got, row.ID).Error; err != nil || got.Status != model.IDataRiverReview ||
+		got.ReviewReason != "provider_create_unconfirmed" || mock.adds != 1 {
+		t.Fatalf("outcome not recorded after disconnect: %+v, %v", got, err)
 	}
 }

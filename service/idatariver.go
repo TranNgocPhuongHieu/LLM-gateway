@@ -453,10 +453,14 @@ func (p IDataRiver) CreateCheckout(ctx context.Context, userID int, method, requ
 		return row, nil
 	}
 
+	// Local writes outlive the request: a browser disconnect or the request
+	// deadline during a remote call must still record what happened, rather
+	// than leave the row to age into a generic review.
+	store, cancelStore := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelStore()
 	fail := func(reason string) (model.IDataRiverPayment, error) {
-		// If the browser disconnects, the durable creating row still ages
-		// into review. Never retry either remote POST after an unknown outcome.
-		if err := model.UpdateIDataRiverCheckout(ctx, &row, map[string]any{
+		// Never retry either remote POST after an unknown outcome.
+		if err := model.UpdateIDataRiverCheckout(store, &row, map[string]any{
 			"status": model.IDataRiverReview, "review_reason": reason, "next_check_at": 0,
 		}); err != nil {
 			return row, err
@@ -473,7 +477,7 @@ func (p IDataRiver) CreateCheckout(ctx context.Context, userID int, method, requ
 	}, &added); err != nil || !ValidIDataRiverID(added.OrderID) {
 		return fail("provider_create_unconfirmed")
 	}
-	if err := model.UpdateIDataRiverCheckout(ctx, &row, map[string]any{"provider_order_id": added.OrderID}); err != nil {
+	if err := model.UpdateIDataRiverCheckout(store, &row, map[string]any{"provider_order_id": added.OrderID}); err != nil {
 		return row, err
 	}
 	row.ProviderOrderID = &added.OrderID
@@ -528,7 +532,7 @@ func (p IDataRiver) CreateCheckout(ctx context.Context, userID int, method, requ
 		}
 		exchangeRate = r.StringFixed(4)
 	}
-	if err := model.UpdateIDataRiverCheckout(ctx, &row, map[string]any{
+	if err := model.UpdateIDataRiverCheckout(store, &row, map[string]any{
 		"pay_url": quote.PayURL, "pay_currency": currency, "pay_amount": amount,
 		"payment_fee_percent": feePercent, "payment_fee_usd": feeUSD, "total_usd": total.StringFixed(2),
 		"exchange_rate": exchangeRate,

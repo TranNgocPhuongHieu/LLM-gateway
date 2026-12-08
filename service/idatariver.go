@@ -239,7 +239,11 @@ type IDataRiverLimits struct {
 	MaxUSD           int    `json:"max_usd"`
 	UnitPriceUSD     string `json:"unit_price_usd"`
 	SurchargePercent string `json:"surcharge_percent"`
-	CreditsPerUSD    int64  `json:"credits_per_usd"`
+	CreditsPerUSD    int64  `json:"credits_per_usd"` // before bonus
+	// RateVND and BonusTiers are the USDT top-up rate and bonus tiers, keyed
+	// by the USD top-up value, so the wallet can preview the exact credits.
+	RateVND    string                   `json:"rate_vnd"`
+	BonusTiers []model.BinanceBonusTier `json:"bonus_tiers"`
 }
 
 func surchargePercent(unitPrice decimal.Decimal) string {
@@ -259,31 +263,54 @@ func (p IDataRiver) Limits(ctx context.Context) (IDataRiverLimits, bool) {
 		return IDataRiverLimits{}, false
 	}
 	maxUSD := min(p.maxUSD, cat.MaxUnits)
-	credits, _, _, err := IDataRiverCredit(1)
+	cfg, rate, err := idataRiverRate()
 	if err != nil || maxUSD < p.minUSD {
 		return IDataRiverLimits{}, false
 	}
+	if _, _, _, err := IDataRiverCredit(maxUSD); err != nil {
+		return IDataRiverLimits{}, false
+	}
+	tiers := cfg.BonusTiers
+	if tiers == nil {
+		tiers = []model.BinanceBonusTier{}
+	}
 	return IDataRiverLimits{MinUSD: p.minUSD, MaxUSD: maxUSD, UnitPriceUSD: cat.UnitPrice.StringFixed(2),
-		SurchargePercent: surchargePercent(cat.UnitPrice), CreditsPerUSD: credits}, true
+		SurchargePercent: surchargePercent(cat.UnitPrice), CreditsPerUSD: rate.Div(decimal.NewFromInt(1000)).IntPart(),
+		RateVND: rate.String(), BonusTiers: tiers}, true
 }
 
-// IDataRiverCredit converts a USD credit value with the admin-configured
-// USD/VND rate shared with USDT top-ups, then to quota through the site's
-// display rate, exactly like the Binance and SePay paths (1 credit = 1,000 VND).
-func IDataRiverCredit(usd int) (credits int64, quota int, rate string, err error) {
+func idataRiverRate() (model.BinanceConfig, decimal.Decimal, error) {
 	cfg, err := model.GetBinanceConfig()
 	if err != nil {
-		return 0, 0, "", err
+		return cfg, decimal.Zero, err
 	}
 	r, err := decimal.NewFromString(cfg.USDTToVND)
 	if err != nil || !r.IsPositive() {
-		return 0, 0, "", errors.New("invalid USD/VND rate")
+		return cfg, decimal.Zero, errors.New("invalid USD/VND rate")
+	}
+	return cfg, r, nil
+}
+
+// IDataRiverCredit converts a USD credit value with the admin-configured
+// USD/VND rate shared with USDT top-ups, adds the USDT bonus tier for that
+// value (1 USD counts as 1 USDT), then converts to quota through the site's
+// display rate, exactly like BuildBinanceQuote (1 credit = 1,000 VND).
+func IDataRiverCredit(usd int) (credits int64, quota int, rate string, err error) {
+	cfg, r, err := idataRiverRate()
+	if err != nil {
+		return 0, 0, "", err
+	}
+	bonus, err := cfg.BonusFor(decimal.NewFromInt(int64(usd)))
+	if err != nil {
+		return 0, 0, "", err
 	}
 	vndPerUSD := decimal.NewFromFloat(operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate))
 	if !vndPerUSD.IsPositive() {
 		return 0, 0, "", errors.New("invalid site exchange rate")
 	}
-	vnd := decimal.NewFromInt(int64(usd)).Mul(r).RoundDown(0)
+	baseVND := decimal.NewFromInt(int64(usd)).Mul(r).RoundDown(0)
+	bonusVND := baseVND.Mul(bonus).Div(decimal.NewFromInt(100)).RoundDown(0)
+	vnd := baseVND.Add(bonusVND)
 	credits = vnd.Div(decimal.NewFromInt(1000)).IntPart()
 	quota, err = common.WalletQuotaFromDecimalStrict(vnd.Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Div(vndPerUSD))
 	if err == nil && (credits <= 0 || quota <= 0) {

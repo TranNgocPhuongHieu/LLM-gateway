@@ -33,6 +33,10 @@ type idataRiverMock struct {
 	payAmount    string
 	receipt      string
 	createFailed bool
+	itemType     string
+	stock        string
+	unitPrice    string
+	catalogCalls int
 }
 
 func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
@@ -78,6 +82,20 @@ func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
 			m.t.Error("incorrect checkout fields")
 		}
 		out = `{"payUrl":"https://checkout.example/order","payCurrency":"CNY","amount":` + m.payAmount + `}`
+	case "GET /mapi/project/sku/detail":
+		m.catalogCalls++
+		if r.URL.Query().Get("id") != "sku" {
+			m.t.Error("catalog queried a different SKU")
+		}
+		out = `{"id":"sku","project":"project","status":"ONLINE","itemType":"` + m.itemType + `","stock":` + m.stock + `,"order":{"maxQuantity":` + m.stock + `,"quantity":1}}`
+	case "GET /mapi/project/detail":
+		if r.URL.Query().Get("id") != "project" {
+			m.t.Error("catalog queried a different project")
+		}
+		out = `{"id":"project","type":"DIGITAL","skus":[{"id":"sku","pricingScope":"specific"},{"id":"other","pricingScope":"specific"}],"pricings":[` +
+			`{"status":"ONLINE","scope":"specific","policy":"fixed","price":9.99,"scopeItems":["other"]},` +
+			`{"status":"OFFLINE","scope":"specific","policy":"fixed","price":1.50,"scopeItems":["sku"]},` +
+			`{"status":"ONLINE","scope":"specific","policy":"fixed","price":` + m.unitPrice + `,"scopeItems":["sku"]}]}`
 	case "GET /mapi/order/list":
 		if r.URL.Query().Get("status") != "DONE" || r.URL.Query().Get("page") != "1" {
 			m.t.Error("expected bounded paid-order list")
@@ -90,7 +108,7 @@ func (m *idataRiverMock) handle(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":0,"result":` + out + `}`))}, nil
 }
 
-const fixtureReceipt = `{"id":"provider-order","status":"DONE","quantity":"5","price":"5.15","payMethod":"alipay","payTo":"platform","paymentFeeCovered":false,"platformFee":"0.15","paymentFee":"0.31","profit":"5.00","payCurrency":"CNY","amount":"39.20"}`
+const fixtureReceipt = `{"id":"provider-order","status":"DONE","quantity":"5","price":"5.20","payMethod":"alipay","payTo":"platform","paymentFeeCovered":false,"platformFee":"0.16","paymentFee":"0.32","profit":"5.04","payCurrency":"CNY","amount":"39.63"}`
 
 func setupIDataRiverMock(t *testing.T) (IDataRiver, *idataRiverMock, int) {
 	t.Helper()
@@ -123,9 +141,12 @@ func setupIDataRiverMock(t *testing.T) (IDataRiver, *idataRiverMock, int) {
 	if err := db.Create(&u).Error; err != nil {
 		t.Fatal(err)
 	}
-	mock := &idataRiverMock{t: t, status: "NEW", method: "alipay", price: "5.15", payAmount: "39.20", receipt: fixtureReceipt}
+	mock := &idataRiverMock{t: t, status: "NEW", method: "alipay", price: "5.20", payAmount: "39.63", receipt: fixtureReceipt,
+		itemType: "consumable", stock: "10000", unitPrice: "1.04"}
+	resetIDataRiverCatalogCache()
+	t.Cleanup(resetIDataRiverCatalogCache)
 	p := IDataRiver{merchant: "merchant", project: "project", sku: "sku", publicURL: "https://wallet.example",
-		secret: "fixture-only", unitPriceUSD: "1.03", minUSD: 1, maxUSD: 230, enabled: true, client: &http.Client{Timeout: time.Second, Transport: idataRiverTransport(mock.handle)}}
+		secret: "fixture-only", minUSD: 1, maxUSD: 225, enabled: true, client: &http.Client{Timeout: time.Second, Transport: idataRiverTransport(mock.handle)}}
 	return p, mock, u.Id
 }
 
@@ -162,10 +183,10 @@ func TestIDataRiverMockCheckoutVerifyAndRefund(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			p, mock, uid := setupIDataRiverMock(t)
 			row := createIDataRiverFixture(t, p, uid, method)
-			if row.Status != model.IDataRiverPending || row.PayAmount != "39.20" || row.PayCurrency != "CNY" ||
+			if row.Status != model.IDataRiverPending || row.PayAmount != "39.63" || row.PayCurrency != "CNY" ||
 				row.PayURL != "https://checkout.example/order" || row.Units != 5 || row.Credits != 130 ||
-				row.PriceUSD != "5.15" || row.PlatformFeeUSD != "0.15" || row.PaymentFeePercent != "6" ||
-				row.PaymentFeeUSD != "0.31" || row.TotalUSD != "5.46" || row.ExchangeRate != "7.1795" {
+				row.UnitPriceUSD != "1.04" || row.PriceUSD != "5.20" || row.SurchargePercent != "4" || row.SurchargeUSD != "0.20" ||
+				row.PaymentFeePercent != "6" || row.PaymentFeeUSD != "0.32" || row.TotalUSD != "5.52" || row.ExchangeRate != "7.1793" {
 				t.Fatalf("incorrect checkout quote: %+v", row)
 			}
 			var topUp model.TopUp
@@ -235,15 +256,15 @@ func TestIDataRiverMockFailClosed(t *testing.T) {
 		status string
 	}{
 		{"paid alias not authoritative", func(m *idataRiverMock) { m.status = "PAID" }, model.IDataRiverReview},
-		{"base price changed", func(m *idataRiverMock) { m.price = "5.14" }, model.IDataRiverReview},
+		{"base price changed", func(m *idataRiverMock) { m.price = "5.19" }, model.IDataRiverReview},
 		{"wrong actual method", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "alipay", "wxpay", 1) }, model.IDataRiverReview},
 		{"wrong quantity on receipt", func(m *idataRiverMock) {
 			m.receipt = strings.Replace(fixtureReceipt, `"quantity":"5"`, `"quantity":"4"`, 1)
 		}, model.IDataRiverReview},
 		{"net no longer covers credit", func(m *idataRiverMock) {
-			m.receipt = strings.Replace(fixtureReceipt, `"profit":"5.00"`, `"profit":"4.80"`, 1)
+			m.receipt = strings.Replace(fixtureReceipt, `"profit":"5.04"`, `"profit":"4.99"`, 1)
 		}, model.IDataRiverReview},
-		{"wrong captured amount", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "39.20", "39.19", 1) }, model.IDataRiverReview},
+		{"wrong captured amount", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "39.63", "39.62", 1) }, model.IDataRiverReview},
 		{"wrong captured currency", func(m *idataRiverMock) { m.receipt = strings.Replace(fixtureReceipt, "CNY", "USD", 1) }, model.IDataRiverReview},
 		{"expired", func(m *idataRiverMock) { m.status = "EXPIRED" }, model.IDataRiverExpired},
 		{"refund before credit", func(m *idataRiverMock) { m.status = "REFUND" }, model.IDataRiverRefund},
@@ -271,7 +292,7 @@ func TestIDataRiverMockDisabledAndAmbiguousCreate(t *testing.T) {
 	for _, tc := range []struct {
 		method string
 		usd    int
-	}{{"crypto", 5}, {"wxpay", 5}, {"alipay", 0}, {"alipay", 231}} {
+	}{{"crypto", 5}, {"wxpay", 5}, {"alipay", 0}, {"alipay", 226}} {
 		if _, err := p.CreateCheckout(t.Context(), uid, tc.method, "fixture-request-001", tc.usd); !errors.Is(err, ErrIDataRiverRequest) || mock.adds != 0 {
 			t.Fatalf("invalid request %+v was not rejected locally: %v", tc, err)
 		}
@@ -304,7 +325,7 @@ func TestIDataRiverMockWalletCapEnforcedAtSettlement(t *testing.T) {
 
 func TestIDataRiverMockCheckoutWithoutCapturedFields(t *testing.T) {
 	p, mock, uid := setupIDataRiverMock(t)
-	mock.receipt = strings.Replace(fixtureReceipt, `,"payCurrency":"CNY","amount":"39.20"`, "", 1)
+	mock.receipt = strings.Replace(fixtureReceipt, `,"payCurrency":"CNY","amount":"39.63"`, "", 1)
 	row := createIDataRiverFixture(t, p, uid, "alipay")
 	mock.status = "DONE"
 	makeIDataRiverDue(t, row)
@@ -344,9 +365,6 @@ func TestIDataRiverPaymentFee(t *testing.T) {
 func TestIDataRiverCheckoutConfigValidation(t *testing.T) {
 	p, _, _ := setupIDataRiverMock(t)
 	for _, bad := range []func(*IDataRiver){
-		func(p *IDataRiver) { p.unitPriceUSD = "" },
-		func(p *IDataRiver) { p.unitPriceUSD = "1.5" },
-		func(p *IDataRiver) { p.unitPriceUSD = "1.25" },
 		func(p *IDataRiver) { p.minUSD = 0 },
 		func(p *IDataRiver) { p.minUSD, p.maxUSD = 10, 5 },
 		func(p *IDataRiver) { p.maxUSD = 5000 },
@@ -354,7 +372,7 @@ func TestIDataRiverCheckoutConfigValidation(t *testing.T) {
 		c := p
 		bad(&c)
 		if c.CheckoutEnabled() {
-			t.Errorf("invalid config enabled checkout: %+v", c.unitPriceUSD)
+			t.Errorf("invalid config enabled checkout: %d-%d", c.minUSD, c.maxUSD)
 		}
 	}
 	if !p.CheckoutEnabled() {
@@ -369,4 +387,59 @@ func decimalFromString(t *testing.T, v string) decimal.Decimal {
 		t.Fatal(err)
 	}
 	return d
+}
+
+func resetIDataRiverCatalogCache() {
+	c := &idataRiverCatalogCache
+	c.Lock()
+	c.key, c.value, c.err, c.expires = "", idataRiverCatalog{}, nil, time.Time{}
+	c.Unlock()
+}
+
+func TestIDataRiverLimitsFollowLiveSKU(t *testing.T) {
+	p, mock, _ := setupIDataRiverMock(t)
+	got, ok := p.Limits(t.Context())
+	if !ok || got.MinUSD != 1 || got.MaxUSD != 225 || got.UnitPriceUSD != "1.04" || got.SurchargePercent != "4" || got.CreditsPerUSD != 26 {
+		t.Fatalf("unexpected limits: %+v %v", got, ok)
+	}
+	if _, ok := p.Limits(t.Context()); !ok || mock.catalogCalls != 1 {
+		t.Fatalf("wallet page must use the cached catalog, calls=%d", mock.catalogCalls)
+	}
+	resetIDataRiverCatalogCache()
+	mock.stock = "40"
+	if got, ok := p.Limits(t.Context()); !ok || got.MaxUSD != 40 {
+		t.Fatalf("max must follow stock: %+v", got)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*idataRiverMock)
+	}{
+		{"repeat-sale SKU", func(m *idataRiverMock) { m.itemType = "reuse" }},
+		{"out of stock", func(m *idataRiverMock) { m.stock = "0" }},
+		{"surcharge above 20%", func(m *idataRiverMock) { m.unitPrice = "1.25" }},
+		{"price below credit value", func(m *idataRiverMock) { m.unitPrice = "0.99" }},
+		{"fractional cent", func(m *idataRiverMock) { m.unitPrice = "1.035" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, mock, uid := setupIDataRiverMock(t)
+			tc.change(mock)
+			if _, ok := p.Limits(t.Context()); ok {
+				t.Fatal("wallet must hide Alipay when the live SKU is unusable")
+			}
+			if _, err := p.CreateCheckout(t.Context(), uid, "alipay", "fixture-request-001", 5); !errors.Is(err, ErrIDataRiverDisabled) || mock.adds != 0 {
+				t.Fatalf("checkout must stop before order/add: %v", err)
+			}
+		})
+	}
+}
+
+func TestIDataRiverCheckoutUsesFreshPriceAndStock(t *testing.T) {
+	p, mock, uid := setupIDataRiverMock(t)
+	if _, ok := p.Limits(t.Context()); !ok {
+		t.Fatal("limits")
+	}
+	mock.stock = "3" // sold since the wallet page cached the catalog
+	if _, err := p.CreateCheckout(t.Context(), uid, "alipay", "fixture-request-001", 5); !errors.Is(err, ErrIDataRiverRequest) || mock.adds != 0 {
+		t.Fatalf("checkout must re-read stock: %v", err)
+	}
 }

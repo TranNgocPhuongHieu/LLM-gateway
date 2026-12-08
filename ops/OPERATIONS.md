@@ -19,21 +19,33 @@ the public README. Deployment is in [DEPLOY.md](DEPLOY.md).
 
 Disabled by default. Only Alipay is offered (WeChat Pay is not enabled on the
 merchant account). Customers choose any whole-dollar amount between
-`IDATARIVER_MIN_USD` and `IDATARIVER_MAX_USD`; the order is the repeat-sale
-SKU "1 USD of credit" with `quantity = amount`. The SKU price
-(`IDATARIVER_UNIT_PRICE_USD`, e.g. `1.03`) carries iDataRiver's 3% platform
-fee, so the merchant nets about USD 1 per unit. The Alipay fee (6%) is added
-by iDataRiver on top because the merchant setting makes the consumer pay the
-gateway fee; the backend refuses checkout if iDataRiver reports
-`paymentFeeCovered: true`.
+`IDATARIVER_MIN_USD` and `IDATARIVER_MAX_USD`, capped by the SKU's live stock
+and max quantity. The order is N items of one **consumable** SKU, each item
+worth 1 USD of credit. A repeat-sale (`reuse`) SKU sells only one item per
+order, so the gateway refuses it.
+
+Pricing policy: a **4% service surcharge**, i.e. the SKU's fixed price is
+**1.04 USD**. iDataRiver's 3% platform fee comes out of that on the merchant
+side (net about 1.009 USD per item). The 6% Alipay fee is added by iDataRiver
+on top because the merchant setting makes the consumer pay the gateway fee;
+the backend refuses checkout if iDataRiver reports `paymentFeeCovered: true`.
+The customer sees: credits, top-up value, surcharge, Alipay fee, USD total,
+iDataRiver's rate and the CNY total — each fee once.
+
+The surcharge is changed **only on the Merchant Dashboard** (the SKU's fixed
+pricing). The gateway reads the price from `GET /mapi/project/detail`
+(`pricings[]`, ONLINE, `fixed`, scoped to the SKU) and the stock/item type
+from `GET /mapi/project/sku/detail`, cached 1 minute for the Wallet and read
+fresh for every checkout. Prices outside 1.00–1.20 USD, a non-consumable SKU,
+empty stock or an ambiguous pricing hide the Alipay tab. There is no Admin
+copy of the price, so the two can never disagree.
 
 Credits use the USD/VND rate configured for USDT top-ups
 (`BinanceUSDTConfig.usdt_to_vnd`, currently 26,000 → 1 USD = 26 credit) and
 the site rate for quota, like SePay and Binance. The CNY total and the rate
-shown in the Wallet come from `order/pay` (`amount`, `payCurrency`); the rate
-is `amount / total USD` and a quote outside 5–10 CNY/USD is held for review.
-The fee percentage comes from the order's `mPayments[].ratioRange`. Nothing is
-hard-coded and no fee is added twice.
+come from `order/pay` (`amount`, `payCurrency`); the rate is `amount / total
+USD` and a quote outside 5–10 CNY/USD is held for review. The Alipay fee
+percentage comes from the order's `mPayments[].ratioRange`.
 
 Backend environment:
 
@@ -42,9 +54,8 @@ Backend environment:
 | `IDATARIVER_CHECKOUT_ENABLED` | `true` to show Alipay in the Wallet. Leave unset until the real-charge test passes. |
 | `IDATARIVER_MERCHANT_ID` | Merchant ID (Merchant Dashboard). |
 | `IDATARIVER_PROJECT_ID` | DIGITAL project ID. |
-| `IDATARIVER_SKU_ID` | Repeat-sale SKU worth 1 USD of credit. |
-| `IDATARIVER_UNIT_PRICE_USD` | The SKU's price, `1.00`–`1.20`, two decimals; must equal the dashboard price. |
-| `IDATARIVER_MIN_USD` / `IDATARIVER_MAX_USD` | Optional, default `1` / `230`. Keep `max × unit price × 1.06` under the USD 253 Alipay limit. The SKU's max quantity must be at least the max. |
+| `IDATARIVER_SKU_ID` | Consumable SKU; each item = 1 USD of credit; fixed price 1.04. |
+| `IDATARIVER_MIN_USD` / `IDATARIVER_MAX_USD` | Optional, default `1` / `225`. Keep `max × 1.04 × 1.06` under the USD 253 Alipay limit (225 → 248.04). |
 | `IDATARIVER_PUBLIC_URL` | Gateway HTTPS origin, e.g. `https://llm.trnhieu.dev`; no path. |
 | `IDATARIVER_DEVELOPER_SECRET` | Configure only in the protected backend environment. Never paste into the UI, source, or logs. |
 
@@ -69,16 +80,22 @@ order ID. The reconciler (also every minute without a callback) reads
 `DONE` and matches the stored merchant, project, SKU, `quantity` and total
 `price`, and the private `order/list` receipt shows `payMethod=alipay`,
 `payTo=platform`, consumer-paid fee, the same price/quantity, a net profit of at
-least 99% of the credited USD, and (when present) the same captured
+least the credited USD, and (when present) the same captured
 `amount`/`payCurrency`. Crediting runs in one transaction on locked rows, so
 repeated callbacks or two workers cannot credit twice. Any mismatch goes to
 Top-up Management → Needs review.
 
 **Before enabling for customers:** run one real Alipay charge on an isolated
-environment (step-by-step guide in PR #67). Confirm that `order/info.price`
-is the order total for `quantity > 1` (the code assumes so; otherwise checkout
-lands in review), that the order credits once, that a repeated callback does
+environment (step-by-step guide in PR #67). Confirm that an order with
+`quantity > 1` is accepted and that `order/info.price` is the order total (the
+code assumes so; otherwise checkout lands in review), that the order credits
+once, that a repeated callback does
 not re-credit, and that a refund is flagged without deducting quota.
+
+Restock the SKU before it runs out: add item lines on the dashboard (take the
+SKU offline first, as iDataRiver advises; the API's `items` field overwrites
+all items). Each line is a placeholder the buyer sees after paying, e.g.
+`LLMGW-1USD-000001 — credit is added to your gateway wallet automatically`.
 
 Startup adds `idatariver_payments` through the existing migration path. No
 backfill. To stop taking new orders, set checkout to `false` while retaining the

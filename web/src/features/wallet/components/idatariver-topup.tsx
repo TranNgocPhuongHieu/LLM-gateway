@@ -133,7 +133,10 @@ export function IDataRiverTopup({
         [s("Mã đơn", "Order"), order.trade_no],
         [s("Credit nhận được", "Credits received"), `${format(order.credits)} credit`],
         [s("Giá trị nạp", "Top-up value"), `${order.amount_usd} USD`],
-        [s("Phí nền tảng iDataRiver", "iDataRiver platform fee"), `${order.platform_fee_usd} USD`],
+        [
+          s(`Phụ thu dịch vụ (${order.surcharge_percent}%)`, `Service surcharge (${order.surcharge_percent}%)`),
+          `${order.surcharge_usd} USD`,
+        ],
         [
           order.payment_fee_percent
             ? s(`Phí Alipay (${order.payment_fee_percent}%)`, `Alipay fee (${order.payment_fee_percent}%)`)
@@ -161,8 +164,8 @@ export function IDataRiverTopup({
         <p className="mt-2 text-sm text-muted-foreground">
           {limits
             ? s(
-                `Nạp từ ${limits.min_usd} đến ${limits.max_usd} USD (số nguyên). 1 USD = ${format(limits.credits_per_usd)} credit. Phí nền tảng iDataRiver và phí Alipay do người nạp chịu, hiển thị rõ trước khi thanh toán.`,
-                `Top up ${limits.min_usd}–${limits.max_usd} USD (whole dollars). 1 USD = ${format(limits.credits_per_usd)} credit. The iDataRiver platform fee and the Alipay fee are paid by you and shown before you pay.`,
+                `Nạp từ ${limits.min_usd} đến ${limits.max_usd} USD (số nguyên). 1 USD = ${format(limits.credits_per_usd)} credit. Phụ thu dịch vụ ${limits.surcharge_percent}% và phí Alipay do người nạp chịu, hiển thị rõ trước khi thanh toán.`,
+                `Top up ${limits.min_usd}–${limits.max_usd} USD (whole dollars). 1 USD = ${format(limits.credits_per_usd)} credit. A ${limits.surcharge_percent}% service surcharge and the Alipay fee are paid by you and shown before you pay.`,
               )
             : s("Nạp qua Alipay đang tạm tắt.", "Alipay top-up is currently unavailable.")}
         </p>

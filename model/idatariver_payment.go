@@ -40,12 +40,14 @@ type IDataRiverPayment struct {
 	Credits    int64  `gorm:"not null;default:0"`
 	CreditRate string `gorm:"size:32"` // VND per USD used for Credits
 	Quota      int
-	// UnitPriceUSD is the SKU price; PriceUSD = Units * UnitPriceUSD is what
-	// iDataRiver bills before its gateway fee, and PlatformFeeUSD is the
-	// markup over the credit value that covers iDataRiver's platform fee.
+	// UnitPriceUSD is the SKU price read from iDataRiver at checkout;
+	// PriceUSD = Units * UnitPriceUSD is what iDataRiver bills before its
+	// Alipay fee, and SurchargeUSD is the service surcharge over the credit
+	// value (it also pays iDataRiver's platform fee out of the merchant side).
 	UnitPriceUSD      string `gorm:"size:32"`
 	PriceUSD          string `gorm:"size:32;not null"`
-	PlatformFeeUSD    string `gorm:"size:32;not null"`
+	SurchargePercent  string `gorm:"size:16"`
+	SurchargeUSD      string `gorm:"size:32;not null"`
 	PaymentFeePercent string `gorm:"size:16"`
 	PaymentFeeUSD     string `gorm:"size:32"`
 	TotalUSD          string `gorm:"size:32"`

@@ -30,7 +30,7 @@ func GetTopUpInfo(c *gin.Context) {
 			}
 		}
 	}
-	idataRiverLimits, idataRiverEnabled := service.IDataRiverFromEnv().Limits()
+	idataRiverLimits, idataRiverEnabled := service.IDataRiverFromEnv().Limits(c.Request.Context())
 	data := gin.H{
 		"enable_sepay_topup":               sepayConfig.Enabled && sepayConfig.Environment == "production" && complianceConfirmed,
 		"enable_binance_topup":             binanceEnabled,

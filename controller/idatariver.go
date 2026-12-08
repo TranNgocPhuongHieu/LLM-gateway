@@ -20,8 +20,9 @@ func idataRiverOrderView(p model.IDataRiverPayment) gin.H {
 	view := gin.H{
 		"trade_no": p.TradeNo, "status": p.Status, "method": p.Method,
 		"amount_usd": p.Units, "credits": p.Credits, "unit_price_usd": p.UnitPriceUSD, "price_usd": p.PriceUSD,
-		"platform_fee_usd": p.PlatformFeeUSD, "payment_fee_percent": p.PaymentFeePercent,
-		"payment_fee_usd": p.PaymentFeeUSD, "total_usd": p.TotalUSD, "exchange_rate": p.ExchangeRate,
+		"surcharge_percent": p.SurchargePercent, "surcharge_usd": p.SurchargeUSD,
+		"payment_fee_percent": p.PaymentFeePercent,
+		"payment_fee_usd":     p.PaymentFeeUSD, "total_usd": p.TotalUSD, "exchange_rate": p.ExchangeRate,
 		"pay_amount": p.PayAmount, "pay_currency": p.PayCurrency,
 	}
 	if p.Status == model.IDataRiverPending {

@@ -83,6 +83,7 @@ export interface IDataRiverLimits {
   min_usd: number
   max_usd: number
   unit_price_usd: string
+  surcharge_percent: string
   credits_per_usd: number
 }
 
@@ -94,7 +95,8 @@ export interface IDataRiverOrder {
   credits: number
   unit_price_usd: string
   price_usd: string
-  platform_fee_usd: string
+  surcharge_percent: string
+  surcharge_usd: string
   payment_fee_percent: string
   payment_fee_usd: string
   total_usd: string

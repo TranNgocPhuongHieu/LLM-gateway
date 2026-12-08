@@ -12,11 +12,11 @@ vi.mock("../api", () => ({
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
-const limits = { min_usd: 1, max_usd: 230, unit_price_usd: "1.03", credits_per_usd: 26 };
+const limits = { min_usd: 1, max_usd: 225, unit_price_usd: "1.04", surcharge_percent: "4", credits_per_usd: 26 };
 const order = {
-  trade_no: "IDR_abc", method: "alipay", amount_usd: 20, credits: 520, unit_price_usd: "1.03",
-  price_usd: "20.60", platform_fee_usd: "0.60", payment_fee_percent: "6", payment_fee_usd: "1.24",
-  total_usd: "21.84", exchange_rate: "7.1800", pay_amount: "156.81", pay_currency: "CNY",
+  trade_no: "IDR_abc", method: "alipay", amount_usd: 20, credits: 520, unit_price_usd: "1.04",
+  price_usd: "20.80", surcharge_percent: "4", surcharge_usd: "0.80", payment_fee_percent: "6",
+  payment_fee_usd: "1.25", total_usd: "22.05", exchange_rate: "7.1800", pay_amount: "158.32", pay_currency: "CNY",
   pay_url: "https://checkout.example/pay", status: "pending",
 };
 
@@ -32,14 +32,15 @@ describe("iDataRiver Alipay checkout", () => {
     render(<IDataRiverTopup enabled limits={limits} onPaid={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "20 USD" }));
     expect(screen.getByTestId("receive-total").textContent).toContain("520");
-    expect(screen.getByText("20.60 USD")).toBeTruthy();
+    expect(screen.getByText("20.80 USD")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create payment" }));
 
     expect((await screen.findByRole("link", { name: "Pay with Alipay" })).getAttribute("href")).toBe(order.pay_url);
     const breakdown = screen.getByTestId("idatariver-breakdown").textContent;
-    expect(breakdown).toContain("156.81 CNY");
-    expect(breakdown).toContain("Alipay fee (6%)1.24 USD");
-    expect(breakdown).toContain("iDataRiver platform fee0.60 USD");
+    expect(breakdown).toContain("158.32 CNY");
+    expect(breakdown).toContain("Alipay fee (6%)1.25 USD");
+    expect(breakdown).toContain("Service surcharge (4%)0.80 USD");
+    expect(breakdown).not.toContain("platform fee");
     expect(breakdown).toContain("1 USD ≈ 7.1800 CNY");
     expect(api.create).toHaveBeenCalledOnce();
     expect(api.create).toHaveBeenCalledWith("alipay", expect.any(String), 20);
@@ -48,8 +49,8 @@ describe("iDataRiver Alipay checkout", () => {
   it("accepts a custom amount and blocks values outside the limits", () => {
     render(<IDataRiverTopup enabled limits={limits} onPaid={vi.fn()} />);
     const input = screen.getByLabelText("Or enter another amount (USD)");
-    fireEvent.change(input, { target: { value: "231" } });
-    expect(screen.getByRole("alert").textContent).toContain("1 to 230");
+    fireEvent.change(input, { target: { value: "226" } });
+    expect(screen.getByRole("alert").textContent).toContain("1 to 225");
     expect((screen.getByRole("button", { name: "Create payment" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(input, { target: { value: "37" } });
     expect(screen.queryByRole("alert")).toBeNull();

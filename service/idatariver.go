@@ -12,8 +12,10 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
@@ -30,7 +32,6 @@ var (
 	idataRiverID          = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 	idataRiverRequest     = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 	idataRiverMoney       = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,8})?$`)
-	idataRiverUnitPrice   = regexp.MustCompile(`^1\.[0-9]{2}$`)
 	idataRiverPercent     = regexp.MustCompile(`^([0-9]{1,2}(\.[0-9]{1,4})?)%$`)
 	idataRiverFixedFee    = regexp.MustCompile(`^\$?([0-9]{1,3}(\.[0-9]{1,4})?)\$?$`)
 	idataRiverCurrency    = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -47,22 +48,41 @@ var (
 const IDataRiverMethod = "alipay"
 
 // Merchant limits default to fit iDataRiver's $0.2-$253 Alipay range after the
-// unit markup and the payment fee are added on top of the credit value.
+// service surcharge and the 6% Alipay fee: 225 x 1.04 x 1.06 = 248.04 USD.
 const (
 	idataRiverDefaultMinUSD = 1
-	idataRiverDefaultMaxUSD = 230
+	idataRiverDefaultMaxUSD = 225
 	idataRiverHardMaxUSD    = 1000
+	idataRiverCatalogTTL    = time.Minute
 )
 
-// IDataRiver sells one repeat-sale SKU worth 1 USD of wallet credit. Its price
-// (unitPriceUSD, e.g. 1.03) carries the platform fee, and a top-up of N USD is
-// an order of quantity N, so the amount is chosen freely in whole dollars.
+// IDataRiver sells one consumable SKU whose items are each worth 1 USD of
+// wallet credit. A top-up of N USD is an order of quantity N, so the amount is
+// chosen freely in whole dollars. Repeat-sale ("reuse") SKUs allow only one
+// item per order, so the SKU must be "consumable" with enough stock.
+//
+// The SKU's fixed price on iDataRiver (e.g. 1.04 = 4% service surcharge) is
+// the single source of truth: it is read from the Merchant API, never
+// configured locally, so changing the surcharge happens in one place.
 type IDataRiver struct {
 	merchant, project, sku, publicURL, secret string
-	unitPriceUSD                              string
 	minUSD, maxUSD                            int
 	enabled                                   bool
 	client                                    *http.Client
+}
+
+// idataRiverCatalog is what the Merchant API says the SKU can sell now.
+type idataRiverCatalog struct {
+	UnitPrice decimal.Decimal
+	MaxUnits  int // min(stock, order.maxQuantity)
+}
+
+var idataRiverCatalogCache struct {
+	sync.Mutex
+	key     string
+	value   idataRiverCatalog
+	err     error
+	expires time.Time
 }
 
 func envInt(name string, fallback int) int {
@@ -78,19 +98,136 @@ func IDataRiverFromEnv() IDataRiver {
 		merchant: os.Getenv("IDATARIVER_MERCHANT_ID"), project: os.Getenv("IDATARIVER_PROJECT_ID"),
 		sku: os.Getenv("IDATARIVER_SKU_ID"), publicURL: strings.TrimRight(os.Getenv("IDATARIVER_PUBLIC_URL"), "/"),
 		secret: os.Getenv("IDATARIVER_DEVELOPER_SECRET"), enabled: os.Getenv("IDATARIVER_CHECKOUT_ENABLED") == "true",
-		unitPriceUSD: strings.TrimSpace(os.Getenv("IDATARIVER_UNIT_PRICE_USD")),
-		minUSD:       envInt("IDATARIVER_MIN_USD", idataRiverDefaultMinUSD),
-		maxUSD:       envInt("IDATARIVER_MAX_USD", idataRiverDefaultMaxUSD),
-		client:       idataRiverHTTP,
+		minUSD: envInt("IDATARIVER_MIN_USD", idataRiverDefaultMinUSD),
+		maxUSD: envInt("IDATARIVER_MAX_USD", idataRiverDefaultMaxUSD),
+		client: idataRiverHTTP,
 	}
 }
 
-func (p IDataRiver) validUnitPrice() bool {
-	if !idataRiverUnitPrice.MatchString(p.unitPriceUSD) {
-		return false
+// validUnitPrice keeps the surcharge between 0% and 20% with whole cents. The
+// receipt check separately requires the merchant's net to cover the credit.
+func validUnitPrice(price decimal.Decimal) bool {
+	return !price.LessThan(decimal.NewFromInt(1)) && !price.GreaterThan(decimal.RequireFromString("1.20")) &&
+		price.Equal(price.Round(2))
+}
+
+type idataRiverSKU struct {
+	ID       string      `json:"id"`
+	Project  string      `json:"project"`
+	Status   string      `json:"status"`
+	ItemType string      `json:"itemType"`
+	Stock    json.Number `json:"stock"`
+	Order    struct {
+		MaxQuantity json.Number `json:"maxQuantity"`
+	} `json:"order"`
+}
+
+type idataRiverProject struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Pricings []struct {
+		Status     string      `json:"status"`
+		Scope      string      `json:"scope"`
+		Policy     string      `json:"policy"`
+		Price      json.Number `json:"price"`
+		ScopeItems []string    `json:"scopeItems"`
+	} `json:"pricings"`
+	SKUs []struct {
+		ID           string `json:"id"`
+		PricingScope string `json:"pricingScope"`
+	} `json:"skus"`
+}
+
+func wholeNumber(n json.Number) (int, bool) {
+	if n == "" {
+		return 0, false
 	}
-	// The markup only covers the platform fee; never more than 20%.
-	return !decimal.RequireFromString(p.unitPriceUSD).GreaterThan(decimal.RequireFromString("1.20"))
+	d, err := decimal.NewFromString(string(n))
+	if err != nil || !d.Equal(d.Truncate(0)) || d.IsNegative() || d.GreaterThan(decimal.NewFromInt(1_000_000)) {
+		return 0, false
+	}
+	return int(d.IntPart()), true
+}
+
+// fetchCatalog reads the SKU and its active fixed pricing from the Merchant API.
+func (p IDataRiver) fetchCatalog(ctx context.Context) (idataRiverCatalog, error) {
+	var sku idataRiverSKU
+	if err := p.call(ctx, http.MethodGet, "/project/sku/detail?id="+url.QueryEscape(p.sku), nil, &sku); err != nil {
+		return idataRiverCatalog{}, err
+	}
+	if sku.ID != p.sku || (sku.Project != "" && sku.Project != p.project) || sku.Status != "ONLINE" {
+		return idataRiverCatalog{}, errors.New("iDataRiver SKU is not online for this project")
+	}
+	if sku.ItemType != "consumable" {
+		return idataRiverCatalog{}, errors.New("iDataRiver SKU must be consumable to sell quantity > 1")
+	}
+	maxUnits, ok := wholeNumber(sku.Stock)
+	if !ok {
+		return idataRiverCatalog{}, errors.New("iDataRiver SKU stock is unknown")
+	}
+	if q, ok := wholeNumber(sku.Order.MaxQuantity); ok && q < maxUnits {
+		maxUnits = q
+	}
+	var project idataRiverProject
+	if err := p.call(ctx, http.MethodGet, "/project/detail?id="+url.QueryEscape(p.project), nil, &project); err != nil {
+		return idataRiverCatalog{}, err
+	}
+	if project.ID != p.project || project.Type != "DIGITAL" {
+		return idataRiverCatalog{}, errors.New("iDataRiver project is not the configured DIGITAL project")
+	}
+	scope := ""
+	for _, s := range project.SKUs {
+		if s.ID == p.sku {
+			scope = s.PricingScope
+		}
+	}
+	// A specific pricing for this SKU wins over a global one; two candidates
+	// at the same level are ambiguous and stop checkout.
+	var specific, global []decimal.Decimal
+	for _, pr := range project.Pricings {
+		if pr.Status != "ONLINE" || pr.Policy != "fixed" || !idataRiverMoney.MatchString(string(pr.Price)) {
+			continue
+		}
+		price := decimal.RequireFromString(string(pr.Price))
+		switch {
+		case pr.Scope == "specific" && slices.Contains(pr.ScopeItems, p.sku):
+			specific = append(specific, price)
+		case pr.Scope == "global" && scope != "specific":
+			global = append(global, price)
+		}
+	}
+	candidates := specific
+	if len(candidates) == 0 {
+		candidates = global
+	}
+	if len(candidates) != 1 || !validUnitPrice(candidates[0]) {
+		return idataRiverCatalog{}, errors.New("iDataRiver SKU needs exactly one fixed price between 1.00 and 1.20 USD")
+	}
+	return idataRiverCatalog{UnitPrice: candidates[0], MaxUnits: maxUnits}, nil
+}
+
+// catalog caches fetchCatalog briefly for the wallet page; checkout passes
+// fresh=true so an order is always priced from the current SKU price.
+func (p IDataRiver) catalog(ctx context.Context, fresh bool) (idataRiverCatalog, error) {
+	key := p.merchant + "|" + p.project + "|" + p.sku
+	c := &idataRiverCatalogCache
+	c.Lock()
+	if !fresh && c.key == key && time.Now().Before(c.expires) {
+		v, err := c.value, c.err
+		c.Unlock()
+		return v, err
+	}
+	c.Unlock()
+	// A failure is cached too, so an iDataRiver outage doesn't add two
+	// upstream calls to every wallet page load.
+	v, err := p.fetchCatalog(ctx)
+	if err != nil {
+		common.SysError("iDataRiver catalog check failed: " + err.Error())
+	}
+	c.Lock()
+	c.key, c.value, c.err, c.expires = key, v, err, time.Now().Add(idataRiverCatalogTTL)
+	c.Unlock()
+	return v, err
 }
 
 func (p IDataRiver) validLimits() bool {
@@ -99,21 +236,36 @@ func (p IDataRiver) validLimits() bool {
 
 // IDataRiverLimits is the public checkout configuration shown in the wallet.
 type IDataRiverLimits struct {
-	MinUSD        int    `json:"min_usd"`
-	MaxUSD        int    `json:"max_usd"`
-	UnitPriceUSD  string `json:"unit_price_usd"`
-	CreditsPerUSD int64  `json:"credits_per_usd"`
+	MinUSD           int    `json:"min_usd"`
+	MaxUSD           int    `json:"max_usd"`
+	UnitPriceUSD     string `json:"unit_price_usd"`
+	SurchargePercent string `json:"surcharge_percent"`
+	CreditsPerUSD    int64  `json:"credits_per_usd"`
 }
 
-func (p IDataRiver) Limits() (IDataRiverLimits, bool) {
+func surchargePercent(unitPrice decimal.Decimal) string {
+	return unitPrice.Sub(decimal.NewFromInt(1)).Mul(decimal.NewFromInt(100)).String()
+}
+
+// Limits hides the Alipay tab (false) when the config or the live SKU cannot
+// sell at least the minimum amount.
+func (p IDataRiver) Limits(ctx context.Context) (IDataRiverLimits, bool) {
 	if !p.CheckoutEnabled() {
 		return IDataRiverLimits{}, false
 	}
-	credits, _, _, err := IDataRiverCredit(1)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cat, err := p.catalog(ctx, false)
 	if err != nil {
 		return IDataRiverLimits{}, false
 	}
-	return IDataRiverLimits{MinUSD: p.minUSD, MaxUSD: p.maxUSD, UnitPriceUSD: p.unitPriceUSD, CreditsPerUSD: credits}, true
+	maxUSD := min(p.maxUSD, cat.MaxUnits)
+	credits, _, _, err := IDataRiverCredit(1)
+	if err != nil || maxUSD < p.minUSD {
+		return IDataRiverLimits{}, false
+	}
+	return IDataRiverLimits{MinUSD: p.minUSD, MaxUSD: maxUSD, UnitPriceUSD: cat.UnitPrice.StringFixed(2),
+		SurchargePercent: surchargePercent(cat.UnitPrice), CreditsPerUSD: credits}, true
 }
 
 // IDataRiverCredit converts a USD credit value with the admin-configured
@@ -151,7 +303,7 @@ func (p IDataRiver) CheckoutEnabled() bool {
 	u, err := url.Parse(p.publicURL)
 	return p.enabled && operation_setting.IsPaymentComplianceConfirmed() &&
 		p.CanReconcile() && ValidIDataRiverID(p.project) && ValidIDataRiverID(p.sku) &&
-		p.validUnitPrice() && p.validLimits() &&
+		p.validLimits() &&
 		err == nil && u.Scheme == "https" && u.User == nil && u.Hostname() != "" &&
 		strings.Contains(u.Hostname(), ".") && net.ParseIP(u.Hostname()) == nil &&
 		u.Path == "" && u.RawQuery == "" && !u.ForceQuery && !strings.Contains(p.publicURL, "#")
@@ -274,15 +426,22 @@ func (p IDataRiver) CreateCheckout(ctx context.Context, userID int, method, requ
 	if err != nil {
 		return row, err
 	}
+	cat, err := p.catalog(ctx, true)
+	if err != nil || cat.MaxUnits < p.minUSD {
+		return row, ErrIDataRiverDisabled
+	}
+	if usd > cat.MaxUnits {
+		return row, ErrIDataRiverRequest
+	}
 	units := decimal.NewFromInt(int64(usd))
-	price := units.Mul(decimal.RequireFromString(p.unitPriceUSD))
+	price := units.Mul(cat.UnitPrice)
 	row = model.IDataRiverPayment{
 		TradeNo: "IDR_" + common.GetUUID(), RequestID: requestID, UserID: userID,
 		MerchantID: p.merchant, ProjectID: p.project, SKUID: p.sku, Method: method,
 		Units: usd, Credits: credits, CreditRate: rate, Quota: quota,
-		UnitPriceUSD: p.unitPriceUSD, PriceUSD: price.StringFixed(2),
-		PlatformFeeUSD: price.Sub(units).StringFixed(2),
-		Status:         model.IDataRiverCreating, NextCheckAt: time.Now().Add(time.Minute).Unix(),
+		UnitPriceUSD: cat.UnitPrice.StringFixed(2), PriceUSD: price.StringFixed(2),
+		SurchargePercent: surchargePercent(cat.UnitPrice), SurchargeUSD: price.Sub(units).StringFixed(2),
+		Status: model.IDataRiverCreating, NextCheckAt: time.Now().Add(time.Minute).Unix(),
 		CreatedAt: time.Now(),
 	}
 	created, err := model.CreateIDataRiverPayment(ctx, &row)
@@ -407,13 +566,13 @@ func (r idataRiverReceipt) matches(row model.IDataRiverPayment) bool {
 		!moneyEquals(r.Price, row.PriceUSD) || !moneyEquals(r.Quantity, strconv.Itoa(row.Units)) {
 		return false
 	}
-	// The merchant's net (price minus the platform fee) must still cover the
-	// credited value; otherwise the platform fee changed and needs a look.
+	// The merchant's net (price minus iDataRiver's platform fee) must cover
+	// the credited value; otherwise the surcharge no longer covers the fee.
 	if r.Profit != "" {
 		if !idataRiverMoney.MatchString(string(r.Profit)) {
 			return false
 		}
-		minNet := decimal.NewFromInt(int64(row.Units)).Mul(decimal.RequireFromString("0.99"))
+		minNet := decimal.NewFromInt(int64(row.Units))
 		if decimal.RequireFromString(string(r.Profit)).LessThan(minNet) {
 			return false
 		}

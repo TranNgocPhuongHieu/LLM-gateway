@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 
 import type {
+  AdminProfitReport,
   AdminSummaryData,
   FlowQuotaDataItem,
   QuotaDataItem,
@@ -92,6 +93,18 @@ export async function getAdminSummary(params: {
 }) {
   const res = await api.get<SelfApiResponse<AdminSummaryData>>(
     '/api/data/admin_summary',
+    { params }
+  )
+  return res.data
+}
+
+// Revenue, base cost and fees per day, source, channel and model (root admin only).
+export async function getAdminProfit(params: {
+  start_timestamp: number
+  end_timestamp: number
+}) {
+  const res = await api.get<SelfApiResponse<AdminProfitReport>>(
+    '/api/data/profit',
     { params }
   )
   return res.data

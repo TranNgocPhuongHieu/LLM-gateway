@@ -68,3 +68,19 @@ func GetAdminErrorSummary(c *gin.Context) {
 	}
 	common.ApiSuccess(c, summary)
 }
+
+// GetAdminProfit returns revenue, upstream base cost and platform fees per
+// day, source, channel and model (see model.GetProfitReport). Root admin only;
+// mounted at GET /api/data/profit.
+func GetAdminProfit(c *gin.Context) {
+	startTimestamp, endTimestamp, ok := parseAdminSummaryRange(c)
+	if !ok {
+		return
+	}
+	report, err := model.GetProfitReport(startTimestamp, endTimestamp)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, report)
+}

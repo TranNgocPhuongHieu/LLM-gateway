@@ -328,6 +328,27 @@ export interface AdminTopupMethodStat {
   bonus_vnd: number
 }
 
+// Profit report rows for the root admin (GET /api/data/profit): one row per
+// local day (UTC+7), source, channel and model. base_cost_vnd is null when the
+// channel has no rate for the model.
+export type AdminProfitSource = 'site' | 'ckey' | 'vilao' | 'funpay' | 'internal'
+
+export interface AdminProfitRow {
+  day: string
+  source: AdminProfitSource
+  channel_id: number
+  channel_name: string
+  model: string
+  requests: number
+  revenue_vnd: number
+  platform_fee_vnd: number
+  base_cost_vnd: number | null
+}
+
+export interface AdminProfitReport {
+  rows: AdminProfitRow[]
+}
+
 export interface AdminSummaryData {
   topup: {
     // Quota credited to wallets (includes bonus). Prefer paid_vnd for revenue.

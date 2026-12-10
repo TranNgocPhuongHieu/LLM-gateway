@@ -9,13 +9,13 @@ import { cn } from '@/lib/utils'
 
 import type { AdminSummaryData, AdminTopupMethodStat } from '../../../types'
 import { VND_PER_CREDIT } from '../credit-vnd'
-import { KpiChange } from '../kpi-change'
 import { percentChange } from '../overview-metrics'
 import {
   previousComparableRange,
   toUnixRange,
   type TimeRange,
 } from '../overview-time-range'
+import { KpiCard } from './admin-kpi-card'
 import { useAdminSummary } from './use-admin-overview'
 
 const CREDIT_FORMAT = {
@@ -214,27 +214,6 @@ export function AdminSummaryCards(props: {
           )}
         </KpiCard>
       </div>
-    </div>
-  )
-}
-
-function KpiCard(props: {
-  label: string
-  value: string
-  // Percent change against the previous period; null hides the badge.
-  change?: number | null
-  children?: React.ReactNode
-}) {
-  return (
-    <div className='bg-card flex min-w-0 flex-col gap-1.5 rounded-2xl border p-4 shadow-xs'>
-      <div className='text-muted-foreground text-xs font-medium'>{props.label}</div>
-      <div className='flex flex-wrap items-baseline gap-x-2 gap-y-1'>
-        <span className='text-xl font-semibold tabular-nums break-words'>
-          {props.value}
-        </span>
-        <KpiChange change={props.change} />
-      </div>
-      {props.children}
     </div>
   )
 }

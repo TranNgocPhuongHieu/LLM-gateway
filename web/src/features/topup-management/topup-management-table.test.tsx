@@ -285,6 +285,30 @@ describe("top-up management presentation", () => {
     client.clear();
   });
 
+  it("shows the VND credit value under the paid CNY amount of an Alipay order", async () => {
+    const alipay = record(6, {
+      money: 0,
+      payment_method: "idatariver_alipay",
+      payment_provider: "idatariver",
+      idatariver: { status: "paid", pay_amount: "23.67", pay_currency: "CNY", amount_vnd: 78000 },
+    });
+    const legacy = record(7, {
+      money: 0,
+      payment_method: "idatariver_alipay",
+      payment_provider: "idatariver",
+      idatariver: { status: "paid", pay_amount: "15.78", pay_currency: "CNY" },
+    });
+    mocks.getAll.mockImplementation(serve([alipay, legacy], zeroSummary));
+    mocks.get.mockResolvedValue({ data: { success: false } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><TopupManagementTable /></QueryClientProvider>);
+    await screen.findByText("customer-6");
+    const paid = screen.getByText("23.67 CNY").parentElement!;
+    expect(paid.textContent).toContain("≈ 78,000 VND");
+    expect(screen.getByText("15.78 CNY").parentElement!.textContent).not.toContain("≈");
+    client.clear();
+  });
+
   it("approves or rejects a claimed USDT order held for review", async () => {
     const claim = record(6, {
       status: "pending",

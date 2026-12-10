@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/TranNgocPhuongHieu/LLM-gateway/common"
@@ -65,11 +66,23 @@ type IDataRiverPayment struct {
 func (IDataRiverPayment) TableName() string { return "idatariver_payments" }
 
 type IDataRiverHistory struct {
-	Status          string `json:"status"`
-	PayAmount       string `json:"pay_amount,omitempty"`
-	PayCurrency     string `json:"pay_currency,omitempty"`
+	Status      string `json:"status"`
+	PayAmount   string `json:"pay_amount,omitempty"`
+	PayCurrency string `json:"pay_currency,omitempty"`
+	// AmountVND is the credit value before bonus (Units × CreditRate), the
+	// same basis USDT orders store in TopUp.Money.
+	AmountVND       int64  `json:"amount_vnd,omitempty"`
 	ProviderOrderID string `json:"provider_order_id,omitempty"`
 	ReviewReason    string `json:"review_reason,omitempty"`
+}
+
+// CreditValueVND returns Units × CreditRate, or 0 when the snapshot is missing.
+func (p IDataRiverPayment) CreditValueVND() int64 {
+	rate, err := strconv.ParseFloat(p.CreditRate, 64)
+	if err != nil || rate <= 0 || p.Units <= 0 {
+		return 0
+	}
+	return int64(float64(p.Units) * rate)
 }
 
 func CreateIDataRiverPayment(ctx context.Context, p *IDataRiverPayment) (bool, error) {
@@ -223,13 +236,13 @@ func EnrichIDataRiverTopUps(topUps []*TopUp, admin bool) error {
 		return nil
 	}
 	var payments []IDataRiverPayment
-	if err := DB.Select("top_up_id", "status", "pay_amount", "pay_currency", "provider_order_id", "review_reason").
+	if err := DB.Select("top_up_id", "status", "pay_amount", "pay_currency", "units", "credit_rate", "provider_order_id", "review_reason").
 		Where("top_up_id IN ?", ids).Find(&payments).Error; err != nil {
 		return err
 	}
 	history := make(map[int]*IDataRiverHistory, len(payments))
 	for _, p := range payments {
-		item := &IDataRiverHistory{Status: p.Status, PayAmount: p.PayAmount, PayCurrency: p.PayCurrency}
+		item := &IDataRiverHistory{Status: p.Status, PayAmount: p.PayAmount, PayCurrency: p.PayCurrency, AmountVND: p.CreditValueVND()}
 		if admin {
 			item.ReviewReason = p.ReviewReason
 			if p.ProviderOrderID != nil {

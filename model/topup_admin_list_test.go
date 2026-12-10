@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -211,5 +212,52 @@ func TestGetTopUpSummarySumsCollectedAndTodayVND(t *testing.T) {
 	}
 	if summary != want {
 		t.Fatalf("summary = %+v, want %+v", summary, want)
+	}
+}
+
+func TestGetTopUpSummaryCountsAlipayCreditValue(t *testing.T) {
+	db := setupAdminTopUpListDB(t)
+	day := adminListDayStart + 3600
+	rows := []struct {
+		trade, status, rate string
+		units               int
+	}{
+		{"IDR_paid", common.TopUpStatusSuccess, "26000", 3}, // 78,000 VND
+		{"IDR_no_rate", common.TopUpStatusSuccess, "", 2},   // legacy snapshot: 0
+		{"IDR_expired", common.TopUpStatusExpired, "26000", 5},
+	}
+	for i, r := range rows {
+		topUp := TopUp{TradeNo: r.trade, PaymentProvider: PaymentProviderIDataRiver, Status: r.status, CreateTime: day}
+		if err := db.Create(&topUp).Error; err != nil {
+			t.Fatal(err)
+		}
+		p := IDataRiverPayment{TopUpID: topUp.Id, TradeNo: r.trade, RequestID: fmt.Sprintf("req-%d", i),
+			MerchantID: "m", Status: IDataRiverPaid, Units: r.units, CreditRate: r.rate}
+		if err := db.Create(&p).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	sepay := TopUp{TradeNo: "NAP_ok", PaymentProvider: PaymentProviderSepay, Status: common.TopUpStatusSuccess, CreateTime: day, Money: 10000}
+	if err := db.Create(&sepay).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	summary, err := GetTopUpSummary(adminListDayStart, adminListDayEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.CollectedVND != 78000+10000 || summary.TodayVND != 78000+10000 {
+		t.Fatalf("collected = %v today = %v, want 88000 both", summary.CollectedVND, summary.TodayVND)
+	}
+
+	topUps := []*TopUp{}
+	if err := db.Where("payment_provider = ?", PaymentProviderIDataRiver).Order("id").Find(&topUps).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := EnrichIDataRiverTopUps(topUps, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := []int64{topUps[0].IDataRiver.AmountVND, topUps[1].IDataRiver.AmountVND}; got[0] != 78000 || got[1] != 0 {
+		t.Fatalf("history amount_vnd = %v, want [78000 0]", got)
 	}
 }

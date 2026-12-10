@@ -69,8 +69,10 @@ func GetTopUpSummary(todayStart, todayEnd int64) (TopUpSummary, error) {
 }
 
 // topUpVNDExpr is the VND amount the admin UI shows for a successful top-up:
-// the SePay amount when a SePay order exists, otherwise the stored money.
-const topUpVNDExpr = "COALESCE(sepay_payments.amount_vnd, top_ups.money)"
+// the SePay amount when a SePay order exists, the Alipay credit value
+// (units × credit_rate) for iDataRiver, otherwise the stored money.
+const topUpVNDExpr = "COALESCE(sepay_payments.amount_vnd, " +
+	"idatariver_payments.units * CAST(NULLIF(idatariver_payments.credit_rate, '') AS DECIMAL(24,8)), top_ups.money)"
 
 func sumSuccessfulTopUpVND(todayStart, todayEnd int64) (collected float64, today float64, err error) {
 	var row struct {
@@ -79,8 +81,8 @@ func sumSuccessfulTopUpVND(todayStart, todayEnd int64) (collected float64, today
 	}
 	err = DB.Model(&TopUp{}).
 		Joins("LEFT JOIN sepay_payments ON sepay_payments.top_up_id = top_ups.id").
+		Joins("LEFT JOIN idatariver_payments ON idatariver_payments.top_up_id = top_ups.id").
 		Where("top_ups.status = ?", common.TopUpStatusSuccess).
-		Where("COALESCE(top_ups.payment_provider, '') <> ?", PaymentProviderIDataRiver).
 		Select("COALESCE(SUM("+topUpVNDExpr+"), 0) AS collected, "+
 			"COALESCE(SUM(CASE WHEN top_ups.create_time >= ? AND top_ups.create_time < ? THEN "+topUpVNDExpr+" ELSE 0 END), 0) AS today",
 			todayStart, todayEnd).

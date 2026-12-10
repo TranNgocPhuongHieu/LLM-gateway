@@ -118,7 +118,7 @@ export interface TopupRecord {
   payment_provider?: string
   sepay?: { flow?: string; credits: number; amount_vnd: number; verification_status: string; verification_reason?: string; order_id?: string; transaction_id?: string; created_at?: string; expires_at?: string }
   binance?: { amount_usdt: string; requested_amount_usdt?: string; payable_amount_usdt?: string; network: string; status: string; verification_reason?: string; matched_deposit_id?: number; deposit?: { tx_id?: string; amount_usdt?: string; match_status?: string; review_reason?: string; confirm_times?: string } }
-  idatariver?: { status: IDataRiverStatus; pay_amount?: string; pay_currency?: string; provider_order_id?: string; review_reason?: string }
+  idatariver?: { status: IDataRiverStatus; pay_amount?: string; pay_currency?: string; amount_vnd?: number; provider_order_id?: string; review_reason?: string }
   /** Record ID */
   id: number
   /** User ID */

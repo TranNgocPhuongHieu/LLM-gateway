@@ -654,9 +654,9 @@ export function TopupManagementTable() {
                                   : "—"
                                 : `${money.format(r.money)} VND`}
                           </div>
-                          {b && (
+                          {(b || r.idatariver?.amount_vnd) && (
                             <div className="text-xs text-muted-foreground">
-                              ≈ {money.format(r.money)} VND
+                              ≈ {money.format(b ? r.money : r.idatariver?.amount_vnd ?? 0)} VND
                             </div>
                           )}
                         </td>

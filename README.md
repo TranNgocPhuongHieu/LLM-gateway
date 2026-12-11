@@ -28,7 +28,8 @@ hoạt động.
 - **Nạp tiền và khuyến mãi.** Nạp qua QR ngân hàng (SePay) và USDT; khuyến mãi
   cộng thêm credit khi nạp hoặc giảm giá theo model, có thời gian hiệu lực.
 - **Dashboard.** Tổng quan chi tiêu và lỗi, biểu đồ theo model và người dùng,
-  nhật ký từng request.
+  nhật ký từng request. Root có thêm tab Lợi nhuận: doanh thu, giá vốn upstream
+  và lãi theo ngày, nguồn bán, kênh và model.
 
 ## Chạy nhanh bằng Docker
 

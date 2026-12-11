@@ -62,7 +62,7 @@ var profitKiroCoefficient = map[string]float64{
 	"claude-opus-5-5":   8.940076,
 	"claude-haiku-5-5":  1.788, // 2.170 before profitKiroHaikuChangeDay
 	"claude-sonnet-5":   9.045,
-	"claude-opus-5":     12.465,
+	"claude-opus-5":     12.01, // measured from a Kiro receipt on 2026-12-11 (was 12.465)
 }
 
 const profitKiroHaikuCoefficientBefore = 2.170

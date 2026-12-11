@@ -150,6 +150,28 @@ wallets.
   admin pages `/channels`, `/models`, `/keys`, `/users`, `/system-settings`.
   `/usage-logs` redirects to the dashboard logs tab.
 
+## Profit view (root)
+
+- The admin Overview has an Activity/Profit switch; only root sees it. Data
+  comes from `GET /api/data/profit` (RootAuth), computed at read time from
+  successful (consume) logs per local day (UTC+7) x source x channel x model.
+  It never writes logs, wallets or billing.
+- **Cost rules live in code** (`model/admin_profit.go`), not in settings: Kiro
+  token 400 VND/1M tokens; Kiro credit 40 VND/credit with per-model
+  coefficients; XPiki (channels 29 and deleted 28) per-request credits at 130
+  VND per 150,000 credits; 9router free. The price sheet on the page shows these
+  rates; its drafts are not saved. A purchase-price change needs a code change
+  and a deploy. Past figures are recomputed with the new rate, so add a dated
+  rate (as for Kiro haiku before 2026-12-01) instead of editing one in place.
+- A channel or model without a rate gives no cost (`null`, shown as missing),
+  never 0. Add the rate when a new model or channel starts serving traffic.
+- **Revenue:** site customers = credits used x (VND they paid / all credits they
+  ever had, gifts included); keys of user 1 named `ckey` and `vilao` use their
+  own price lists (vilao after its 20% platform fee), `funpay` at face value
+  (1 credit = 1,000 VND), and other user 1 keys count as internal (cost only).
+- Finished days are cached in memory until the next restart; today and
+  unfinished days are always read from the logs.
+
 ## Cautions
 
 - Never smoke-test a candidate build against production: startup migrates the

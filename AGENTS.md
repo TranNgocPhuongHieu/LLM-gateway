@@ -115,6 +115,7 @@ Product overview and setup are in `README.md`; operations in `ops/`.
 |---|---|---|
 | `model/log.go`, `model/log_other.go`, `controller/log.go`, `service/log_info_generate.go` | log models and handlers | Usage/error logs and safe log projections. |
 | `model/usedata*.go`, `controller/usedata.go`, `controller/performance.go` | usage/statistics functions | Dashboard, usage and performance data. |
+| `model/admin_summary.go`, `model/admin_profit.go`, `controller/admin_summary.go` | `GetAdminSummary`, `GetProfitReport`, upstream cost and resale price tables | Root Overview figures and the Profit view; cost rates are code (see `ops/OPERATIONS.md`). |
 | `controller/option.go`, `setting/operation_setting/*.go`, `setting/system_setting/*.go` | option/config settings | Runtime, quota, monitor, legal and system settings. |
 
 ### 3.6 Frontend feature map

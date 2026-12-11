@@ -127,7 +127,7 @@ const KIRO_COEFFICIENT: Record<string, number> = {
   'claude-opus-5-5': 8.940076,
   'claude-haiku-5-5': 1.788,
   'claude-sonnet-5': 9.045,
-  'claude-opus-5': 12.465,
+  'claude-opus-5': 12.01,
 }
 
 const XPIKI_VND = 130

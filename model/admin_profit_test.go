@@ -224,3 +224,36 @@ func TestProfitXPikiCostMatchesProviderReceipts(t *testing.T) {
 		}
 	}
 }
+
+func TestProfitKiroCostMatchesProviderReceipts(t *testing.T) {
+	// Kiro /api/pub/quota logs for test requests sent on 2026-12-11.
+	day := "2026-12-11"
+	credit := []struct {
+		model                 string
+		prompt, completion    int64
+		cacheRead, cacheWrite int64
+		credits               float64
+	}{
+		{"claude-sonnet-5-5", 18, 4, 0, 0, 0.0013582544092},
+		{"claude-sonnet-5-5", 4, 4, 0, 7681, 0.045911570159},
+		{"claude-sonnet-5-5", 7, 7, 0, 35482, 0.2084222293166},
+		{"claude-sonnet-5-5", 7, 7, 35482, 0, 0.2084222293166},
+		{"claude-haiku-5-5", 4, 4, 0, 7681, 0.014126636972},
+		{"claude-opus-5-5", 4, 4, 7681, 0, 0.07063318486},
+		{"claude-sonnet-5", 2, 4, 0, 7681, 0.071400365384},
+		{"claude-opus-5", 2, 32, 0, 7681, 0.11303215782},
+	}
+	for _, r := range credit {
+		cost, ok := profitBaseCost(profitUsage{day: day, channelID: 25, model: r.model, prompt: r.prompt,
+			completion: r.completion, cacheRead: r.cacheRead, cacheWrite: r.cacheWrite})
+		want := r.credits * 40
+		if !ok || math.Abs(cost/want-1) > 0.001 {
+			t.Errorf("Kiro credit %s: cost = %v %v, want %v", r.model, cost, ok, want)
+		}
+	}
+	// Kiro token bills total_tokens at 400 VND per 1M.
+	cost, ok := profitBaseCost(profitUsage{day: day, channelID: 26, model: "claude-opus-5-5", prompt: 4, completion: 143, cacheWrite: 7681})
+	if !ok || math.Abs(cost-7828*400/1e6) > 1e-9 {
+		t.Errorf("Kiro token: cost = %v %v", cost, ok)
+	}
+}

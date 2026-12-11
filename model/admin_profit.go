@@ -76,6 +76,10 @@ var profitXPikiRate = map[string][2]int64{
 	"claude-sonnet-5-5": {90, 450},
 	"claude-haiku-4-5":  {40, 200},
 	"claude-fable-5-1":  {300, 1500},
+	"claude-haiku-5-5":  {40, 200},
+	"claude-opus-5":     {150, 750},
+	"claude-opus-4-8":   {150, 750},
+	"claude-fable-5":    {300, 1500},
 }
 
 // profitResalePrice is a partner's own price in VND per 1M tokens

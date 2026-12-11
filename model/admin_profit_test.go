@@ -63,8 +63,8 @@ func seedProfitFixtures(t *testing.T) {
 		// floored per request.
 		{UserId: 1, TokenName: "ckey", CreatedAt: at(2, 10), ChannelId: 29, ModelName: "claude-sonnet-5-5", Quota: 20_000,
 			PromptTokens: 10_001, CompletionTokens: 1000, Other: other(3, 0, "claude-sonnet-5")},
-		// Admin test key: cost only. XPiki has no haiku-5-5 rate: unknown cost.
-		{UserId: 1, TokenName: "test", CreatedAt: at(2, 10), ChannelId: 29, ModelName: "claude-haiku-5-5", Quota: 9_000, PromptTokens: 50},
+		// Admin test key: cost only. A model without an XPiki rate: unknown cost.
+		{UserId: 1, TokenName: "test", CreatedAt: at(2, 10), ChannelId: 29, ModelName: "claude-unpriced-test", Quota: 9_000, PromptTokens: 50},
 		// funpay at face value; Kiro haiku coefficient changed on 2026-12-01.
 		{UserId: 1, TokenName: "funpay", CreatedAt: at(30, 10), ChannelId: 25, ModelName: "claude-haiku-5-5", Quota: 100_000, PromptTokens: 1_000_000},
 		{UserId: 1, TokenName: "funpay", CreatedAt: at(2, 10), ChannelId: 25, ModelName: "claude-haiku-5-5", Quota: 100_000, PromptTokens: 1_000_000},
@@ -137,7 +137,7 @@ func TestProfitReportAppliesEachRule(t *testing.T) {
 	// floor(10001 x 0.09 + 1000 x 0.45 + 3 x 0.045) = 1350 credits x 4 x 130 / 150,000.
 	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceCkey, 29, "claude-sonnet-5-5"), 1, 1040, 0, vnd(4.68))
 	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceCkey, 26, "claude-opus-5-5"), 1, 9000, 0, vnd(800))
-	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceInternal, 29, "claude-haiku-5-5"), 1, 0, 0, nil)
+	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceInternal, 29, "claude-unpriced-test"), 1, 0, 0, nil)
 	assertProfitRow(t, findProfitRow(t, report, "2026-11-30", ProfitSourceFunpay, 25, "claude-haiku-5-5"), 1, 5200, 0, vnd(86.8))
 	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceFunpay, 25, "claude-haiku-5-5"), 1, 5200, 0, vnd(71.52))
 	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceSite, 99, "claude-opus-5-5"), 1, 41_600, 0, nil)
@@ -196,5 +196,31 @@ func TestProfitXPikiCostFloorsPerRequest(t *testing.T) {
 	cost, ok = profitBaseCost(profitUsage{channelID: 28, model: "claude-opus-5-5", prompt: 1000, completion: 1000})
 	if !ok || math.Abs(cost-900*4*130/150000.0) > 1e-9 {
 		t.Fatalf("cost = %v %v", cost, ok)
+	}
+}
+
+func TestProfitXPikiCostMatchesProviderReceipts(t *testing.T) {
+	// XPiki key-status logs for test requests sent on 2026-12-11 (credit_cost
+	// already includes the x4 multiplier).
+	receipts := []struct {
+		model              string
+		prompt, completion int64
+		credits            int64
+	}{
+		{"claude-sonnet-5", 3929, 5, 1420},
+		{"claude-opus-5-5", 4220, 5, 2544},
+		{"claude-haiku-4-5", 3934, 5, 632},
+		{"claude-fable-5-1", 4218, 5, 5088},
+		{"claude-haiku-5-5", 4218, 5, 676},
+		{"claude-opus-5", 4212, 5, 2540},
+		{"claude-fable-5", 3931, 5, 4744},
+		{"claude-opus-4-8", 3939, 5, 2376},
+	}
+	for _, r := range receipts {
+		cost, ok := profitBaseCost(profitUsage{channelID: 29, model: r.model, prompt: r.prompt, completion: r.completion})
+		want := float64(r.credits) * 130 / 150000
+		if !ok || math.Abs(cost-want) > 1e-9 {
+			t.Errorf("%s: cost = %v %v, want %v", r.model, cost, ok, want)
+		}
 	}
 }

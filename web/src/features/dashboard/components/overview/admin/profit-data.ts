@@ -217,17 +217,26 @@ function buildModelUnitPrices(
 // Price rules shown in the "Price settings" sheet.
 // ---------------------------------------------------------------------------
 
-const TOKEN_PRICE_COLUMNS = ['Input', 'Output', 'Cache read', 'Cache write']
+const TOKEN_PRICE_COLUMNS = [
+  'Input (VND/1M)',
+  'Output (VND/1M)',
+  'Cache read (VND/1M)',
+  'Cache write (VND/1M)',
+]
+
+const roundPrice = (value: number | null) =>
+  value === null ? null : Math.round(value * 100) / 100
 
 export function createInitialPriceConfig(): ProfitPriceConfig {
+  // Cost channels are shown in VND per 1M tokens, converted from their credits.
   const kiroRows = (haiku: number) =>
-    Object.entries({ ...KIRO_COEFFICIENT, 'claude-haiku-5-5': haiku }).map(([model, a]) => ({
-      model,
-      values: [a],
-    }))
-  const xpikiRows = Object.entries(XPIKI_RATE).map(([model, rate]) => ({
+    Object.entries({ ...KIRO_COEFFICIENT, 'claude-haiku-5-5': haiku }).map(([model, a]) => {
+      const input = a * KIRO_VND_PER_CREDIT
+      return { model, values: [input, input * KIRO_OUTPUT_WEIGHT, input, input].map(roundPrice) }
+    })
+  const xpikiRows = Object.keys(XPIKI_RATE).map((model) => ({
     model,
-    values: [rate[0], rate[1]],
+    values: (channelCostPerMillion('29', model) ?? []).map(roundPrice),
   }))
   const costChannels: PriceRuleCard[] = [
     {
@@ -253,26 +262,20 @@ export function createInitialPriceConfig(): ProfitPriceConfig {
       kind: 'channel',
       ruleKind: 'kiro_credit',
       formulaKey:
-        'Credits = (input + cache read + cache write + output × output weight) × model coefficient ÷ 1M.',
-      modelColumns: ['Coefficient'],
+        'Kiro credits converted to VND (40 VND per credit). Output costs 53.934 × input; cache read and cache write cost the same as input.',
+      modelColumns: TOKEN_PRICE_COLUMNS,
       missingModels: [],
       versions: [
         {
           id: 'kiro-credit-2026-12-01',
           effectiveFrom: '2026-12-01',
-          params: [
-            { key: 'vndPerCredit', labelKey: 'VND per credit', value: KIRO_VND_PER_CREDIT },
-            { key: 'outputWeight', labelKey: 'Output weight', value: KIRO_OUTPUT_WEIGHT },
-          ],
+          params: [],
           modelRows: kiroRows(1.788),
         },
         {
           id: 'kiro-credit-2026-11-01',
           effectiveFrom: '2026-11-01',
-          params: [
-            { key: 'vndPerCredit', labelKey: 'VND per credit', value: KIRO_VND_PER_CREDIT },
-            { key: 'outputWeight', labelKey: 'Output weight', value: KIRO_OUTPUT_WEIGHT },
-          ],
+          params: [],
           modelRows: kiroRows(2.17),
         },
       ],
@@ -283,17 +286,14 @@ export function createInitialPriceConfig(): ProfitPriceConfig {
       kind: 'channel',
       ruleKind: 'xpiki',
       formulaKey:
-        'Per request: floor(input × input rate + output × output rate + cache read × input rate ÷ 2) × multiplier XPiki credits. Also applies to the deleted old XPiki channel.',
-      modelColumns: ['Input (credit/token)', 'Output (credit/token)'],
+        'XPiki credits converted to VND (130 VND per 150,000 credits, × 4 per request). Cache read costs half of input; XPiki reports no cache write; each request is rounded down to whole credits. Also applies to the deleted old XPiki channel.',
+      modelColumns: TOKEN_PRICE_COLUMNS,
       missingModels: [],
       versions: [
         {
           id: 'xpiki-2026-11-01',
           effectiveFrom: '2026-11-01',
-          params: [
-            { key: 'vndPerUnit', labelKey: 'VND per 150,000 XPiki credits', value: XPIKI_VND },
-            { key: 'multiplier', labelKey: 'Multiplier', value: XPIKI_MULTIPLIER },
-          ],
+          params: [],
           modelRows: xpikiRows,
         },
       ],

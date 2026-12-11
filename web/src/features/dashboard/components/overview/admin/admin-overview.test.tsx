@@ -547,22 +547,23 @@ describe('AdminOverview Profit view', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Price settings')).toBeTruthy()
 
-    // XPiki rates come from its key-status conversion table, haiku-5-5 included.
+    // XPiki rates come from its key-status conversion table, haiku-5-5 included,
+    // shown in VND per 1M tokens: 0,04 credit x 4 x 130 / 150.000 = 138,67.
     const xpikiCard = within(dialog).getByText('Claude-11860 (xpiki)').closest('div.bg-card') as HTMLElement
     expect(within(xpikiCard).queryByText(/No rate for/)).toBeNull()
     const haikuRow = within(xpikiCard).getByText('claude-haiku-5-5').closest('tr') as HTMLElement
-    expect(haikuRow.textContent).toContain('0,04')
+    expect(haikuRow.textContent).toContain('138,67')
     expect(within(xpikiCard).getByText('XPiki credits')).toBeTruthy()
     fireEvent.click(within(xpikiCard).getByRole('button', { name: 'Add new price tier' }))
 
     fireEvent.change(within(xpikiCard).getByLabelText('Effective from'), {
       target: { value: '2026-12-11' },
     })
-    fireEvent.change(within(xpikiCard).getByLabelText('claude-haiku-5-5 Input (credit/token)'), {
-      target: { value: '0,05' },
+    fireEvent.change(within(xpikiCard).getByLabelText('claude-haiku-5-5 Input (VND/1M)'), {
+      target: { value: '173,33' },
     })
-    fireEvent.change(within(xpikiCard).getByLabelText('claude-haiku-5-5 Output (credit/token)'), {
-      target: { value: '0,25' },
+    fireEvent.change(within(xpikiCard).getByLabelText('claude-haiku-5-5 Output (VND/1M)'), {
+      target: { value: '866,67' },
     })
     fireEvent.click(within(xpikiCard).getByRole('button', { name: 'Add draft' }))
 
@@ -571,10 +572,11 @@ describe('AdminOverview Profit view', () => {
     // Drafts are previews: the missing-cost count does not move.
     expect(screen.getByText('3.632 requests missing base cost')).toBeTruthy()
 
-    // Kiro credit keeps the version before the haiku coefficient change.
+    // Kiro credit keeps the version before the haiku coefficient change:
+    // 2,17 x 40 VND = 86,8 VND per 1M input tokens.
     const kiroCard = within(dialog).getByText('Claude-kiro').closest('div.bg-card') as HTMLElement
     expect(within(kiroCard).getByText('Effective from 01/11/2026')).toBeTruthy()
-    expect(within(kiroCard).getByText('2,17')).toBeTruthy()
+    expect(within(kiroCard).getAllByText('86,8')).toHaveLength(3)
   })
 
   it('rejects a draft with an invalid number', async () => {

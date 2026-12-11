@@ -545,9 +545,11 @@ describe('AdminOverview Profit view', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Price settings')).toBeTruthy()
 
-    // The XPiki channel lacks rates, so it is listed first and names the models.
+    // XPiki rates come from its key-status conversion table, haiku-5-5 included.
     const xpikiCard = within(dialog).getByText('Claude-11860 (xpiki)').closest('div.bg-card') as HTMLElement
-    expect(within(xpikiCard).getByText(/claude-haiku-5-5/)).toBeTruthy()
+    expect(within(xpikiCard).queryByText(/No rate for/)).toBeNull()
+    const haikuRow = within(xpikiCard).getByText('claude-haiku-5-5').closest('tr') as HTMLElement
+    expect(haikuRow.textContent).toContain('0,04')
     expect(within(xpikiCard).getByText('XPiki credits')).toBeTruthy()
     fireEvent.click(within(xpikiCard).getByRole('button', { name: 'Add new price tier' }))
 

@@ -139,6 +139,10 @@ const XPIKI_RATE: Record<string, [number, number]> = {
   'claude-sonnet-5-5': [0.09, 0.45],
   'claude-haiku-4-5': [0.04, 0.2],
   'claude-fable-5-1': [0.3, 1.5],
+  'claude-haiku-5-5': [0.04, 0.2],
+  'claude-opus-5': [0.15, 0.75],
+  'claude-opus-4-8': [0.15, 0.75],
+  'claude-fable-5': [0.3, 1.5],
 }
 
 // undefined = channel has no rate for this model (shown as "?").
@@ -280,7 +284,7 @@ export function createInitialPriceConfig(): ProfitPriceConfig {
       formulaKey:
         'Per request: floor(input × input rate + output × output rate + cache read × input rate ÷ 2) × multiplier XPiki credits. Also applies to the deleted old XPiki channel.',
       modelColumns: ['Input (credit/token)', 'Output (credit/token)'],
-      missingModels: ['claude-haiku-5-5', 'claude-opus-5', 'claude-fable-5', 'claude-opus-4-8'],
+      missingModels: [],
       versions: [
         {
           id: 'xpiki-2026-11-01',

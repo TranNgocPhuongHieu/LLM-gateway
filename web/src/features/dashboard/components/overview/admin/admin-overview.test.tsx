@@ -411,11 +411,13 @@ describe('AdminOverview Profit view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Profit' }))
 
     expect(screen.queryByRole('switch')).toBeNull()
-    expect(await screen.findByText('15.978.725 VND')).toBeTruthy()
-    expect(screen.getByText('8.709.376 VND')).toBeTruthy()
+    expect(await screen.findByText('15.717.236 VND')).toBeTruthy()
+    expect(screen.getByText('8.447.887 VND')).toBeTruthy()
+    // Revenue is what the user receives: vilao's 20% platform fee is deducted.
+    expect(screen.getByText(/261\.489 VND platform fee deducted/)).toBeTruthy()
     // Profit and margin cover only requests with a known cost.
     expect(screen.getByText('7.253.226 VND')).toBeTruthy()
-    expect(screen.getByText('45,4%')).toBeTruthy()
+    expect(screen.getByText('46,2%')).toBeTruthy()
     expect(screen.getByText('3.632 requests missing base cost')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Add price' })).toBeTruthy()
     // Every figure fell against 21-30/11; the cost change stays uncolored.
@@ -430,12 +432,12 @@ describe('AdminOverview Profit view', () => {
 
     const table = await screen.findByRole('table')
     expect(within(table).getByText('claude-opus-5-5')).toBeTruthy()
-    expect(within(table).getByText('13.477.759 VND')).toBeTruthy()
-    expect(within(table).getByText('6.980.540 VND')).toBeTruthy()
+    expect(within(table).getByText('13.252.061 VND')).toBeTruthy()
+    expect(within(table).getByText('6.754.842 VND')).toBeTruthy()
 
     expect(within(table).getByText('claude-sonnet-5-5')).toBeTruthy()
-    expect(within(table).getByText('1.785.652 VND')).toBeTruthy()
-    expect(within(table).getByText('1.335.957 VND')).toBeTruthy()
+    expect(within(table).getByText('1.754.616 VND')).toBeTruthy()
+    expect(within(table).getByText('1.304.921 VND')).toBeTruthy()
 
     // haiku-5-5 loses money on Claude-kiro; its 3.603 XPiki requests have no cost.
     expect(within(table).getByText('claude-haiku-5-5')).toBeTruthy()
@@ -462,7 +464,7 @@ describe('AdminOverview Profit view', () => {
     expect(within(table).getAllByRole('row')[1]?.textContent).toContain('claude-haiku-5-5')
 
     const mobileList = screen.getByTestId('profit-breakdown-mobile-list')
-    expect(within(mobileList).getByText('Revenue: 13.477.759 VND')).toBeTruthy()
+    expect(within(mobileList).getByText('Revenue: 13.252.061 VND')).toBeTruthy()
   })
 
   it('configures stacked daily chart with the provisional today bar', async () => {
@@ -594,18 +596,18 @@ describe('AdminOverview Profit view', () => {
     const user = userEvent.setup()
     renderOverview(decRange)
     await user.click(screen.getByRole('button', { name: 'Profit' }))
-    await screen.findByText('15.978.725 VND')
+    await screen.findByText('15.717.236 VND')
 
     await user.click(screen.getByRole('combobox', { name: 'Source' }))
     await user.click(await screen.findByRole('option', { name: 'vilao' }))
 
-    expect((await screen.findAllByText('1.307.425 VND')).length).toBeGreaterThanOrEqual(1)
+    expect((await screen.findAllByText('1.045.936 VND')).length).toBeGreaterThanOrEqual(1)
   })
 
   it('asks the API for the range and the previous period, and shows a load error', async () => {
     renderOverview(decRange)
     fireEvent.click(screen.getByRole('button', { name: 'Profit' }))
-    await screen.findByText('15.978.725 VND')
+    await screen.findByText('15.717.236 VND')
     const calls = mocks.profit.mock.calls.map(([params]) => params)
     expect(calls).toContainEqual({
       start_timestamp: decRange.start.getTime() / 1000,

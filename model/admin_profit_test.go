@@ -56,7 +56,7 @@ func seedProfitFixtures(t *testing.T) {
 			PromptTokens: 1_000_000, CompletionTokens: 500_000, Other: other(200_000, 300_000, "claude-opus-5.5")},
 		// Site customer who never paid, 9router: no revenue, no cost.
 		{UserId: 8, CreatedAt: at(2, 10), ChannelId: 10, ModelName: "gpt-6-luna", Quota: 500_000, PromptTokens: 10},
-		// vilao: minimum 10 VND per request, 20% fee; Kiro credit by upstream model.
+		// vilao: own token price with no minimum per request, 20% fee; Kiro credit by upstream model.
 		{UserId: 1, TokenName: "vilao", CreatedAt: at(2, 10), ChannelId: 25, ModelName: "claude-sonnet-5-5", Quota: 10_000,
 			PromptTokens: 1000, CompletionTokens: 100, Other: other(0, 0, "claude-sonnet-5.5")},
 		// ckey has no own price for sonnet: face value. XPiki at sonnet-5 rates,
@@ -133,7 +133,7 @@ func TestProfitReportAppliesEachRule(t *testing.T) {
 	}
 	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceSite, 10, "gpt-6-luna"), 1, 0, 0, vnd(0))
 	// (1000 x 5.811 + 100 x 53.934 x 5.811) / 1M credits x 40 VND.
-	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceVilao, 25, "claude-sonnet-5-5"), 1, 10, 2, vnd(1.49))
+	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceVilao, 25, "claude-sonnet-5-5"), 1, 1.5, 0.3, vnd(1.49))
 	// floor(10001 x 0.09 + 1000 x 0.45 + 3 x 0.045) = 1350 credits x 4 x 130 / 150,000.
 	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceCkey, 29, "claude-sonnet-5-5"), 1, 1040, 0, vnd(4.68))
 	assertProfitRow(t, findProfitRow(t, report, day, ProfitSourceCkey, 26, "claude-opus-5-5"), 1, 9000, 0, vnd(800))

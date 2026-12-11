@@ -83,15 +83,16 @@ var profitXPikiRate = map[string][2]int64{
 }
 
 // profitResalePrice is a partner's own price in VND per 1M tokens
-// [input, output, cache read, cache write] plus a minimum per request. Other
-// models are sold at face value (1 credit = 1,000 VND).
+// [input, output, cache read, cache write] plus a minimum per request (vilao's
+// listed minimum is ignored, as the user decided on 2026-12-11). Other models
+// are sold at face value (1 credit = 1,000 VND).
 var profitResalePrice = map[string]map[string][5]float64{
 	ProfitSourceCkey: {
 		"claude-opus-5-5": {1500, 7500, 600, 3000, 0},
 	},
 	ProfitSourceVilao: {
-		"claude-opus-5-5":   {2000, 10000, 1000, 5000, 15},
-		"claude-sonnet-5-5": {1000, 5000, 500, 2500, 10},
+		"claude-opus-5-5":   {2000, 10000, 1000, 5000, 0},
+		"claude-sonnet-5-5": {1000, 5000, 500, 2500, 0},
 	},
 }
 

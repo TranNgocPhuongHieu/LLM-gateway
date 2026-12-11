@@ -44,7 +44,7 @@ const RULE_LABEL: Record<PriceRuleKind, string> = {
   internal: 'Internal',
 }
 
-// Coefficients and XPiki rates need more than two decimals.
+// Prices can carry decimals (e.g. 232,44 VND per 1M tokens).
 const formatValue = (value: number | null) =>
   value === null ? '—' : formatViNumber(value, 6)
 

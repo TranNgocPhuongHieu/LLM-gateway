@@ -61,9 +61,14 @@ export function ProfitSummaryCards(props: {
         change={revenueDelta}
       >
         <span className='text-muted-foreground text-xs tabular-nums'>
-          {t('{{count}} requests', {
-            count: formatViNumber(summary.requests),
-          })}
+          {summary.platformFeeVnd > 0
+            ? t('{{count}} requests · {{fee}} platform fee deducted', {
+                count: formatViNumber(summary.requests),
+                fee: formatVnd(summary.platformFeeVnd),
+              })
+            : t('{{count}} requests', {
+                count: formatViNumber(summary.requests),
+              })}
         </span>
       </KpiCard>
 
@@ -104,10 +109,7 @@ export function ProfitSummaryCards(props: {
           </div>
         ) : (
           <span className='text-muted-foreground text-xs tabular-nums'>
-            {t('Base cost {{base}} + Platform fee {{fee}}', {
-              base: formatVnd(summary.baseCostVnd),
-              fee: formatVnd(summary.platformFeeVnd),
-            })}
+            {t('Upstream base cost')}
           </span>
         )}
       </KpiCard>
@@ -137,10 +139,7 @@ export function ProfitSummaryCards(props: {
             ? t('Computed on {{count}} priced requests', {
                 count: formatViNumber(summary.pricedRequests),
               })
-            : t('Base cost {{base}} + Platform fee {{fee}}', {
-                base: formatVnd(summary.baseCostVnd),
-                fee: formatVnd(summary.platformFeeVnd),
-              })}
+            : t('Revenue received minus base cost')}
         </span>
       </KpiCard>
 

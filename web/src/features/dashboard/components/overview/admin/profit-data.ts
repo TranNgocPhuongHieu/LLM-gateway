@@ -67,7 +67,8 @@ export function toProfitRecords(rows: readonly AdminProfitRow[]): ProfitRecord[]
       channelName: CHANNEL_NAMES[channelId] || row.channel_name || `#${channelId}`,
       model: row.model,
       requests: row.requests,
-      revenueVnd: row.revenue_vnd,
+      // Revenue is what the user receives: vilao keeps its platform fee.
+      revenueVnd: row.revenue_vnd - row.platform_fee_vnd,
       baseCostVnd: row.base_cost_vnd,
       platformFeeVnd: row.platform_fee_vnd,
     }
@@ -216,7 +217,7 @@ function buildModelUnitPrices(
 // Price rules shown in the "Price settings" sheet.
 // ---------------------------------------------------------------------------
 
-const TOKEN_PRICE_COLUMNS = ['Input', 'Output', 'Cache read', 'Cache write', 'Minimum per request']
+const TOKEN_PRICE_COLUMNS = ['Input', 'Output', 'Cache read', 'Cache write']
 
 export function createInitialPriceConfig(): ProfitPriceConfig {
   const kiroRows = (haiku: number) =>
@@ -311,10 +312,10 @@ export function createInitialPriceConfig(): ProfitPriceConfig {
     },
   ]
 
-  const resaleRows = (source: 'ckey' | 'vilao', minimums: Record<string, number>) =>
+  const resaleRows = (source: 'ckey' | 'vilao') =>
     Object.entries(RESALE_PRICE[source] ?? {}).map(([model, quad]) => ({
       model,
-      values: [...quad, minimums[model] ?? null],
+      values: [...quad],
     }))
   const sellingSources: PriceRuleCard[] = [
     {
@@ -341,7 +342,7 @@ export function createInitialPriceConfig(): ProfitPriceConfig {
           id: 'ckey-2026-11-01',
           effectiveFrom: '2026-11-01',
           params: [{ key: 'feePercent', labelKey: 'Platform fee (% of revenue)', value: 0 }],
-          modelRows: resaleRows('ckey', {}),
+          modelRows: resaleRows('ckey'),
         },
       ],
     },
@@ -351,7 +352,7 @@ export function createInitialPriceConfig(): ProfitPriceConfig {
       kind: 'source',
       ruleKind: 'resale_token',
       formulaKey:
-        'Each request pays the larger of its token price and the minimum per request; other models 1,000 VND per credit.',
+        'Own price per 1M tokens for listed models; other models 1,000 VND per credit. Revenue is counted after the platform fee.',
       modelColumns: TOKEN_PRICE_COLUMNS,
       missingModels: [],
       versions: [
@@ -359,7 +360,7 @@ export function createInitialPriceConfig(): ProfitPriceConfig {
           id: 'vilao-2026-11-01',
           effectiveFrom: '2026-11-01',
           params: [{ key: 'feePercent', labelKey: 'Platform fee (% of revenue)', value: 20 }],
-          modelRows: resaleRows('vilao', { 'claude-opus-5-5': 15, 'claude-sonnet-5-5': 10 }),
+          modelRows: resaleRows('vilao'),
         },
       ],
     },
@@ -436,7 +437,6 @@ interface MetricsAccumulator {
   revenueVnd: number
   pricedRevenueVnd: number
   baseCostVnd: number
-  pricedPlatformFeeVnd: number
   platformFeeVnd: number
 }
 
@@ -448,7 +448,6 @@ function createAccumulator(): MetricsAccumulator {
     revenueVnd: 0,
     pricedRevenueVnd: 0,
     baseCostVnd: 0,
-    pricedPlatformFeeVnd: 0,
     platformFeeVnd: 0,
   }
 }
@@ -463,14 +462,13 @@ function addToAccumulator(acc: MetricsAccumulator, rec: ProfitRecord) {
     acc.pricedRequests += rec.requests
     acc.pricedRevenueVnd += rec.revenueVnd
     acc.baseCostVnd += rec.baseCostVnd
-    acc.pricedPlatformFeeVnd += rec.platformFeeVnd
   }
 }
 
 // Profit and margin cover only requests with a known cost.
 function finalizeMetrics(acc: MetricsAccumulator): ProfitMetrics {
   const hasPriced = acc.pricedRequests > 0
-  const costVnd = hasPriced ? acc.baseCostVnd + acc.pricedPlatformFeeVnd : null
+  const costVnd = hasPriced ? acc.baseCostVnd : null
   const profitVnd = costVnd === null ? null : acc.pricedRevenueVnd - costVnd
   return {
     requests: acc.requests,
@@ -479,7 +477,7 @@ function finalizeMetrics(acc: MetricsAccumulator): ProfitMetrics {
     revenueVnd: acc.revenueVnd,
     pricedRevenueVnd: acc.pricedRevenueVnd,
     baseCostVnd: hasPriced ? acc.baseCostVnd : null,
-    platformFeeVnd: hasPriced ? acc.pricedPlatformFeeVnd : acc.platformFeeVnd,
+    platformFeeVnd: acc.platformFeeVnd,
     costVnd,
     profitVnd,
     marginPercent:
